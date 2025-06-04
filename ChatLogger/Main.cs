@@ -921,5 +921,10 @@ namespace ChatLogger
             AddAcc.Show();
 
         }
+
+        private void metroToggle1_CheckedChanged(object sender, EventArgs e)
+        {
+
+        }
     }
 }

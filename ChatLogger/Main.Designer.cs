@@ -104,6 +104,8 @@
             this.lbl_recording = new MetroFramework.Controls.MetroLabel();
             this.Trolha = new System.Windows.Forms.Timer(this.components);
             this.TrolhaHistory = new System.Windows.Forms.Timer(this.components);
+            this.lbl_chckfrupdt = new MetroFramework.Controls.MetroLabel();
+            this.tgl_checkforupdates = new MetroFramework.Controls.MetroToggle();
             this.ChatLoggerTabControl.SuspendLayout();
             this.metroTab_AddAcc.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.AccountsList_Grid)).BeginInit();
@@ -126,7 +128,7 @@
             this.ChatLoggerTabControl.Location = new System.Drawing.Point(2, 66);
             this.ChatLoggerTabControl.Multiline = true;
             this.ChatLoggerTabControl.Name = "ChatLoggerTabControl";
-            this.ChatLoggerTabControl.SelectedIndex = 0;
+            this.ChatLoggerTabControl.SelectedIndex = 3;
             this.ChatLoggerTabControl.ShowToolTips = true;
             this.ChatLoggerTabControl.Size = new System.Drawing.Size(415, 474);
             this.ChatLoggerTabControl.TabIndex = 4;
@@ -738,6 +740,8 @@
             // metroTab_settings
             // 
             this.metroTab_settings.BackColor = System.Drawing.Color.Transparent;
+            this.metroTab_settings.Controls.Add(this.lbl_chckfrupdt);
+            this.metroTab_settings.Controls.Add(this.tgl_checkforupdates);
             this.metroTab_settings.Controls.Add(this.combox_historysettings);
             this.metroTab_settings.Controls.Add(this.lbl_historySettings);
             this.metroTab_settings.Controls.Add(this.panel4);
@@ -1282,6 +1286,40 @@
             this.TrolhaHistory.Interval = 1;
             this.TrolhaHistory.Tick += new System.EventHandler(this.TrolhaHistory_Tick);
             // 
+            // lbl_chckfrupdt
+            // 
+            this.lbl_chckfrupdt.AutoSize = true;
+            this.lbl_chckfrupdt.FontWeight = MetroFramework.MetroLabelWeight.Regular;
+            this.lbl_chckfrupdt.ForeColor = System.Drawing.Color.White;
+            this.lbl_chckfrupdt.Location = new System.Drawing.Point(107, 307);
+            this.lbl_chckfrupdt.Name = "lbl_chckfrupdt";
+            this.lbl_chckfrupdt.Size = new System.Drawing.Size(123, 19);
+            this.lbl_chckfrupdt.Style = MetroFramework.MetroColorStyle.Purple;
+            this.lbl_chckfrupdt.TabIndex = 86;
+            this.lbl_chckfrupdt.Text = "Check for updates:";
+            this.lbl_chckfrupdt.Theme = MetroFramework.MetroThemeStyle.Dark;
+            this.lbl_chckfrupdt.UseCustomBackColor = true;
+            this.lbl_chckfrupdt.UseCustomForeColor = true;
+            this.lbl_chckfrupdt.UseStyleColors = true;
+            this.lbl_chckfrupdt.Visible = false;
+            // 
+            // tgl_checkforupdates
+            // 
+            this.tgl_checkforupdates.AutoSize = true;
+            this.tgl_checkforupdates.DisplayStatus = false;
+            this.tgl_checkforupdates.Location = new System.Drawing.Point(240, 309);
+            this.tgl_checkforupdates.Name = "tgl_checkforupdates";
+            this.tgl_checkforupdates.Size = new System.Drawing.Size(50, 17);
+            this.tgl_checkforupdates.TabIndex = 85;
+            this.tgl_checkforupdates.Text = "Off";
+            this.tgl_checkforupdates.Theme = MetroFramework.MetroThemeStyle.Dark;
+            this.tgl_checkforupdates.UseCustomBackColor = true;
+            this.tgl_checkforupdates.UseCustomForeColor = true;
+            this.tgl_checkforupdates.UseSelectable = true;
+            this.tgl_checkforupdates.UseStyleColors = true;
+            this.tgl_checkforupdates.Visible = false;
+            this.tgl_checkforupdates.CheckedChanged += new System.EventHandler(this.metroToggle1_CheckedChanged);
+            // 
             // Main
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
@@ -1404,6 +1442,8 @@
         private System.Windows.Forms.ToolStripMenuItem editAccToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem AddAccToolStripMenuItem;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator1;
+        private MetroFramework.Controls.MetroLabel lbl_chckfrupdt;
+        private MetroFramework.Controls.MetroToggle tgl_checkforupdates;
     }
 }
 
