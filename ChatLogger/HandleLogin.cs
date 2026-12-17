@@ -62,9 +62,15 @@ namespace ChatLogger
 
         public ClientPlayerNicknameListHandler SteamNicknames;
         //private WebAuthenticator _webAuthenticator = new WebAuthenticator();
-        private AuthSession _authSession;
 
         private SteamClient steamClient;
+
+        // Auto-reconnect state
+        private volatile bool wantOnline;
+        private volatile bool reconnecting;
+        private volatile EResult lastLogonResult;
+        private string lastAccountName;
+        private uint lastLoginId;
         private CallbackManager manager;
         private SteamUser steamUser;
         // private SteamFriends steamFriends;
@@ -79,11 +85,14 @@ namespace ChatLogger
 
         public HandleLogin()
         {
+#if DEBUG
             DebugLog.AddListener(new MyListener());
             DebugLog.Enabled = true;
+#endif
 
             // Initialize Steam client and related components
-            steamClient = new SteamClient();
+            var config = SteamConfiguration.Create(b => b.WithProtocolTypes(ProtocolTypes.WebSocket));
+            steamClient = new SteamClient(config);
             manager = new CallbackManager(steamClient);
             steamUnified = steamClient.GetHandler<SteamUnifiedMessages>();
 
@@ -119,136 +128,89 @@ namespace ChatLogger
             Task.Run(() => RunCallbackManager());
         }
 
-        public async Task StartLogin(string user, string pw)
+        public async Task StartLogin(string username, string password)
         {
-            string username = user;
-            string password = pw;
+            if (reconnecting) return; // already trying to get back online
+
+            // Other methods (saved state, expired token) rely on this field.
+            HandleLogin.user = username;
             CurrentUsername = username;
 
             try
             {
-                if (_authSession == null)
+                bool connected = steamClient.IsConnected;
+
+                for (int attempt = 1; !connected && attempt <= 5; attempt++)
                 {
-                    Console.WriteLine($"Attempting initial login for user: {username}");
-
-                    int retryCount = 5;
-
-                    while (retryCount > 0)
-                    {
-                        _connectionCompletionSource = new TaskCompletionSource<bool>();
-
-                        // Connect to Steam
-                        steamClient.Connect();
-
-                        // Await connection completion asynchronously
-                        if (await WaitForSteamConnectionAsync(TimeSpan.FromSeconds(10)))
-                        {
-                            Console.WriteLine("Connected to Steam successfully.");
-                            break; // Exit retry loop on success
-                        }
-
-                        Console.WriteLine("Failed to connect to Steam: Connection timed out. Retrying...");
-                        InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Failed to connect to Steam: Connection timed out. Retrying... (Maybe Steam Maintenance..)");
-                        retryCount--;
-                    }
-
-                    if (retryCount == 0)
-                    {
-                        Console.WriteLine("Failed to connect to Steam after multiple attempts.");
-                        return;
-                    }
-
-
-                    bool tkn_datacheck = File.Exists(Program.SentryFolder + user + "_tkn.data");
-
-                    if (File.Exists(Program.SentryFolder + user + "_tkn.data"))
-                    {
-                        var listUserSettings = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
-
-                        var account = listUserSettings.Accounts.Find(a => a.username == user);
-                        if (account != null)
-                        {
-                            account.password = "";
-                        }
-
-                        File.WriteAllText(Program.AccountsJsonFile, JsonConvert.SerializeObject(listUserSettings, Formatting.Indented));
-
-                        // test this
-
-
-                        //var ListUserSettings = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
-                        //foreach (var a in ListUserSettings.Accounts)
-                        //{
-                        //    if (a.username == user)
-                        //    {
-                        //        a.password = "";
-                        //    }
-                        //}
-                        //File.WriteAllText(Program.AccountsJsonFile, JsonConvert.SerializeObject(ListUserSettings, Formatting.Indented));
-
-                        steamUser.LogOn(new SteamUser.LogOnDetails
-                        {
-                            Username = username,
-                            AccessToken = File.ReadAllText(Program.SentryFolder + user + "_tkn.data"),
-
-                            // condition ? consequent : alternative
-                            ShouldRememberPassword = true,
-                            LoginID = (uint)(new Random().Next(10000, 10000000)),
-                        });
-                    }
-                    else
-                    {
-                        // Begin the authentication session after a successful connection
-                        _authSession = await steamClient.Authentication.BeginAuthSessionViaCredentialsAsync(new AuthSessionDetails
-                        {
-                            Username = username,
-                            Password = password,
-                            Authenticator = new DeviceAuth(),
-                            IsPersistentSession = true,
-                            //GuardData = getGuardData
-                        });
-
-                        // Start polling for the authentication result
-                        var pollResponse = await _authSession.PollingWaitForResultAsync();
-
-                        if (pollResponse.NewGuardData != null)
-                        {
-                            // When using certain two factor methods (such as email 2fa), guard data may be provided by Steam
-                            // for use in future authentication sessions to avoid triggering 2FA again (this works similarly to the old sentry file system).
-                            // Do note that this guard data is also a JWT token and has an expiration date.
-                            getGuardData = pollResponse.NewGuardData;
-                        }
-
-                        // Log on to Steam with the access token we received
-                        steamUser.LogOn(new SteamUser.LogOnDetails
-                        {
-                            Username = pollResponse.AccountName,
-                            AccessToken = pollResponse.RefreshToken,//a ? read : 
-
-                            // condition ? consequent : alternative
-                            ShouldRememberPassword = true,
-                            LoginID = (uint)(new Random().Next(10000, 10000000)),
-                        });
-
-                        if (!tkn_datacheck)
-                        {
-                            File.WriteAllText(Program.SentryFolder + user + "_tkn.data", pollResponse.RefreshToken);
-                        }
-
-                        Console.WriteLine("Login successful!");
-                    }
+                    _connectionCompletionSource = new TaskCompletionSource<bool>();
+                    steamClient.Connect();
+                    connected = await WaitForSteamConnectionAsync(TimeSpan.FromSeconds(10));
+                    Console.WriteLine($"Connection attempt {attempt}: {(connected ? "OK" : "failed")}");
                 }
+
+                if (!connected)
+                {
+                    InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Failed to connect to Steam. (Maybe Steam maintenance..)");
+                    return;
+                }
+
+                string accountName = username;
+                string token;
+                lastLoginId = (uint)(new Random().Next(10000, 10000000));
+
+                if (TokenStore.Exists(username))
+                {
+                    token = TokenStore.Load(username);
+                }
+                else
+                {
+                    var authSession = await steamClient.Authentication.BeginAuthSessionViaCredentialsAsync(new AuthSessionDetails
+                    {
+                        Username = username,
+                        Password = password,
+                        Authenticator = new DeviceAuth(),
+                        IsPersistentSession = true,
+                    });
+
+                    var pollResponse = await authSession.PollingWaitForResultAsync();
+                    accountName = pollResponse.AccountName;
+                    token = pollResponse.RefreshToken;
+                    TokenStore.Save(username, token);
+                }
+
+                lastAccountName = accountName;
+                ForgetPassword(username);
+
+                steamUser.LogOn(new SteamUser.LogOnDetails
+                {
+                    Username = accountName,
+                    AccessToken = token,
+                    ShouldRememberPassword = true,
+                    LoginID = lastLoginId,
+                });
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Login failed: {ex.Message}");
+                InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Login failed: " + ex.Message);
             }
+        }
+
+        // The token replaces the password, so don't keep it on disk.
+        private static void ForgetPassword(string username)
+        {
+            var settings = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
+            var account = settings.Accounts.Find(a => a.username == username);
+            if (account == null) return;
+
+            account.password = "";
+            File.WriteAllText(Program.AccountsJsonFile, JsonConvert.SerializeObject(settings, Formatting.Indented));
         }
 
         private void OnConnected(SteamClient.ConnectedCallback callback)
         {
             Console.WriteLine("Connected to Steam!");
-            _connectionCompletionSource?.SetResult(true);
+            _connectionCompletionSource?.TrySetResult(true);
         }
 
         private void OnPersonaState(SteamFriends.PersonaStateCallback callback)
@@ -292,15 +254,79 @@ namespace ChatLogger
         private void OnDisconnected(SteamClient.DisconnectedCallback callback)
         {
             Console.WriteLine($"Disconnected from Steam. UserInitiated: {callback.UserInitiated}");
-            if (!callback.UserInitiated)
+            IsLoggedIn = false;
+            _connectionCompletionSource?.TrySetResult(false);
+
+            if (wantOnline && !reconnecting)
             {
-                // Retry connection if disconnected unexpectedly
-                _connectionCompletionSource?.SetResult(false);
+                reconnecting = true;
+                Task.Run(ReconnectLoop);
+            }
+        }
+
+        // Called when Windows wakes up: the old connection is usually dead.
+        public void OnResume()
+        {
+            if (wantOnline && IsLoggedIn) steamClient.Disconnect();
+        }
+
+        private async Task ReconnectLoop()
+        {
+            int delaySeconds = 5;
+            try
+            {
+                while (wantOnline)
+                {
+                    if (lastLogonResult == EResult.RateLimitExceeded || lastLogonResult == EResult.AccountLoginDeniedThrottle)
+                    {
+                        delaySeconds = 1800; // Steam is throttling us: wait 30 minutes
+                    }
+
+                    Console.WriteLine($"Reconnecting in {delaySeconds}s...");
+                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
+                    delaySeconds = Math.Min(delaySeconds * 2, 60);
+
+                    if (!wantOnline || IsLoggedIn) break;
+
+                    try
+                    {
+                        if (!steamClient.IsConnected)
+                        {
+                            _connectionCompletionSource = new TaskCompletionSource<bool>();
+                            steamClient.Connect();
+                            if (!await WaitForSteamConnectionAsync(TimeSpan.FromSeconds(10))) continue;
+                        }
+
+                        steamUser.LogOn(new SteamUser.LogOnDetails
+                        {
+                            Username = lastAccountName,
+                            AccessToken = TokenStore.Load(CurrentUsername),
+                            ShouldRememberPassword = true,
+                            LoginID = lastLoginId,
+                        });
+
+                        for (int i = 0; i < 40 && wantOnline && !IsLoggedIn && steamClient.IsConnected; i++)
+                        {
+                            await Task.Delay(500);
+                        }
+
+                        if (IsLoggedIn) break;
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine("Reconnect attempt failed: " + ex.Message);
+                    }
+                }
+            }
+            finally
+            {
+                reconnecting = false;
             }
         }
 
         private void OnLoggedOn(SteamUser.LoggedOnCallback callback)
         {
+            lastLogonResult = callback.Result;
             if (callback.Result == EResult.OK)
             {
 
@@ -334,6 +360,7 @@ namespace ChatLogger
                 // LoadFriends();
 
                 IsLoggedIn = true;
+                wantOnline = true;
                 var ListUserSettings = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
                 foreach (var a in ListUserSettings.Accounts)
                 {
@@ -349,22 +376,20 @@ namespace ChatLogger
             else
             {
                 Console.WriteLine("Unable to logon to Steam: {0} / {1}", callback.Result, callback.ExtendedResult);
-                _connectionCompletionSource?.SetResult(false);
+                _connectionCompletionSource?.TrySetResult(false);
                 LastErrorLogin = "Unable to logon to Steam: " + callback.Result + " / " + callback.ExtendedResult;
 
-                InfoForm.InfoHelper.CustomMessageBox.Show("Error", callback.Result + " / " + callback.ExtendedResult);
-
-
-                if (callback.Result == EResult.Expired)
+                if (!reconnecting)
                 {
+                    InfoForm.InfoHelper.CustomMessageBox.Show("Error", callback.Result + " / " + callback.ExtendedResult);
+                }
 
-                    InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Login Session Expired, please login again.");
-
-
-                    if (File.Exists(Program.SentryFolder + user + "_tkn.data"))
-                    {
-                        File.Delete(Program.SentryFolder + user + "_tkn.data");
-                    }
+                if (user != null && (callback.Result == EResult.Expired || callback.Result == EResult.Revoked
+                    || callback.Result == EResult.AccessDenied || callback.Result == EResult.InvalidPassword))
+                {
+                    wantOnline = false; // the token is no good, retrying would fail forever
+                    TokenStore.Delete(user);
+                    InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Login session expired. Add the password again and log in.");
                 }
             }
         }
@@ -372,7 +397,11 @@ namespace ChatLogger
         private void OnLoggedOff(SteamUser.LoggedOffCallback callback)
         {
             Console.WriteLine($"Logged off from Steam: {callback.Result}");
-            _connectionCompletionSource?.SetResult(false);
+            if (callback.Result == EResult.LoggedInElsewhere || callback.Result == EResult.LogonSessionReplaced)
+            {
+                wantOnline = false; // another client took over; don't fight it
+            }
+            _connectionCompletionSource?.TrySetResult(false);
         }
 
         // Utility method to wait for the connection
@@ -387,7 +416,14 @@ namespace ChatLogger
         {
             while (true)
             {
-                manager.RunWaitCallbacks(TimeSpan.FromMilliseconds(100));
+                try
+                {
+                    manager.RunWaitCallbacks(TimeSpan.FromMilliseconds(100));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Callback error: " + ex);
+                }
             }
         }
 
@@ -399,174 +435,54 @@ namespace ChatLogger
 
         private void OnFriendMsg(SteamFriends.FriendMsgCallback callback)
         {
-            if (callback.EntryType == EChatEntryType.ChatMsg)
-            {
+            if (callback.EntryType != EChatEntryType.ChatMsg) return;
 
-                var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
-
-
-                ulong FriendID = callback.Sender;
-                string Message = callback.Message;
-
-                string FriendName = steamFriends.GetFriendPersonaName(FriendID);
-                string nameClean = Regex.Replace(FriendName, "[^A-Za-z0-9 _]", "");
-
-                string FriendIDName = @"\[" + FriendID + "] - " + nameClean + ".txt";
-                string pathLog = Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64() + FriendIDName;
-
-                string FinalMsg = "[" + DateTime.Now + "] " + FriendName + ": " + Message;
-
-                // Console.WriteLine("\nYou received a message by " + FriendName + "\n Telling you: " + Message);
-
-                LastMessageReceived = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + FriendName.Replace(":", "") + ": " + Message;
-
-                if (!Directory.Exists(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64()))
-                {
-                    Directory.CreateDirectory(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64());
-                }
-
-                string[] files = Directory.GetFiles(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64(), "[" + FriendID + "]*.txt");
-
-                if (files.Length > 0)//file exist
-                {
-                    string[] LastDate = File.ReadLines(files[0]).Last().Split(' '); LastDate[0] = LastDate[0].Substring(1);
-
-                    using (var tw = new StreamWriter(files[0], true))
-                        if (LastDate[0] != DateTime.Now.Date.ToShortDateString())
-                        {
-                            tw.WriteLine(Settingslist.Separator + "\n" + FinalMsg);
-                        }
-                        else
-                        {
-                            tw.WriteLine(FinalMsg);
-                        }
-                }
-                else
-                {
-                    FileInfo file = new FileInfo(pathLog);
-                    file.Directory.Create();
-                    File.WriteAllText(pathLog, FinalMsg + "\n");
-                    //File.SetAttributes(pathLog, File.GetAttributes(pathLog) | FileAttributes.ReadOnly);
-                }
-            }
+            string friendName = steamFriends.GetFriendPersonaName(callback.Sender);
+            LastMessageReceived = Preview(friendName, callback.Message);
+            Log(null, callback.Sender, friendName, friendName, callback.Message);
         }
 
         private void OnFriendEchoMsg(SteamFriends.FriendMsgEchoCallback callback)
         {
-            if (callback.EntryType == EChatEntryType.ChatMsg)
-            {
-                
-                var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            if (callback.EntryType != EChatEntryType.ChatMsg) return;
 
-                ulong FriendID = callback.Recipient;
-                string Message = callback.Message;
-
-                string FriendName = steamFriends.GetFriendPersonaName(FriendID);
-
-                string nameClean = Regex.Replace(FriendName, "[^A-Za-z0-9 _]", "");
-
-                string FriendIDName = @"\[" + FriendID + "] - " + nameClean + ".txt";
-                string pathLog = Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64() + FriendIDName;
-
-
-                string FinalMsg = "[" + DateTime.Now + "] " + steamFriends.GetPersonaName() + ": " + Message;
-
-
-                LastMessageSent = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + steamFriends.GetFriendPersonaName(CurrentSteamID).Replace(":", "") + ": " + Message;
-
-                Console.WriteLine("\nYou sent a message to " + FriendName + "\n Saying: " + Message);
-
-                if (!Directory.Exists(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64()))
-                {
-                    Directory.CreateDirectory(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64());
-                }
-
-                string[] files = Directory.GetFiles(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64(), "[" + FriendID + "]*.txt");
-
-                if (files.Length > 0)//file exist
-                {
-                    string[] LastDate = File.ReadLines(files[0]).Last().Split(' '); LastDate[0] = LastDate[0].Substring(1);
-                    using (var tw = new StreamWriter(files[0], true))
-                    {
-                        if (LastDate[0] != DateTime.Now.Date.ToShortDateString())
-                        {
-                            tw.WriteLine(Settingslist.Separator + "\n" + FinalMsg);
-                        }
-                        else
-                        {
-                            tw.WriteLine(FinalMsg);
-                        }
-                    }
-                }
-                else
-                {
-                    FileInfo file = new FileInfo(pathLog);
-                    file.Directory.Create();
-                    File.WriteAllText(pathLog, FinalMsg + "\n");
-                    //File.SetAttributes(pathLog, File.GetAttributes(pathLog) | FileAttributes.ReadOnly);
-                }
-            }
+            string friendName = steamFriends.GetFriendPersonaName(callback.Recipient);
+            string myName = steamFriends.GetPersonaName();
+            LastMessageSent = Preview(myName, callback.Message);
+            Log(null, callback.Recipient, friendName, myName, callback.Message);
         }
 
         private void OnChatRoomMsg(SteamFriends.ChatMsgCallback callback)
         {
+            if (callback.ChatMsgType != EChatEntryType.ChatMsg) return;
 
-
-            if (callback.ChatMsgType == EChatEntryType.ChatMsg)
+            string groupName;
+            try
             {
-                var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
-
-                string GroupName = Extensions.ResolveGroupName(callback.ChatRoomID);
-
-
-                ulong FriendID = callback.ChatterID;
-                string Message = callback.Message;
-
-                string chatroomID = callback.ChatRoomID.ToString();
-
-                string FriendName = steamFriends.GetFriendPersonaName(FriendID);
-                string nameClean = Regex.Replace(FriendName, "[^A-Za-z0-9 _]", "");
-
-                string FriendIDName = @"\[" + GroupName + "] - All Messages.txt";
-                string pathLog = Settingslist.PathLogs + @"\" + GroupName;
-
-
-                string FinalMsg = "[" + DateTime.Now + "] " + steamFriends.GetPersonaName() + ": " + Message;
-
-
-                LastMessageSent = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + steamFriends.GetFriendPersonaName(CurrentSteamID).Replace(":", "") + ": " + Message;
-
-                Console.WriteLine("\nYou sent a message to " + FriendName + "\n Saying: " + Message);
-
-                if (!Directory.Exists(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64()))
-                {
-                    Directory.CreateDirectory(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64());
-                }
-
-                string[] files = Directory.GetFiles(Settingslist.PathLogs + @"\" + steamClient.SteamID.ConvertToUInt64(), "[" + FriendID + "]*.txt");
-
-                if (files.Length > 0)//file exist
-                {
-                    string[] LastDate = File.ReadLines(files[0]).Last().Split(' '); LastDate[0] = LastDate[0].Substring(1);
-                    using (var tw = new StreamWriter(files[0], true))
-                    {
-                        if (LastDate[0] != DateTime.Now.Date.ToShortDateString())
-                        {
-                            tw.WriteLine(Settingslist.Separator + "\n" + FinalMsg);
-                        }
-                        else
-                        {
-                            tw.WriteLine(FinalMsg);
-                        }
-                    }
-                }
-                else
-                {
-                    FileInfo file = new FileInfo(pathLog);
-                    file.Directory.Create();
-                    File.WriteAllText(pathLog, FinalMsg + "\n");
-                }
+                groupName = Extensions.ResolveGroupName(callback.ChatRoomID);
             }
+            catch (Exception)
+            {
+                groupName = "Group";
+            }
+
+            string sender = steamFriends.GetFriendPersonaName(callback.ChatterID);
+            LastMessageReceived = Preview(sender, callback.Message);
+            Log("Groups", callback.ChatRoomID, groupName, sender, callback.Message);
+        }
+
+        private static string Preview(string name, string message)
+        {
+            return "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + (name ?? "").Replace(":", "") + ": " + message;
+        }
+
+        private void Log(string subFolder, ulong id, string fileName, string author, string message)
+        {
+            var settings = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            string folder = Path.Combine(settings.PathLogs, steamClient.SteamID.ConvertToUInt64().ToString());
+            if (subFolder != null) folder = Path.Combine(folder, subFolder);
+
+            ChatLogWriter.Write(folder, id, fileName, "[" + DateTime.Now + "] " + author + ": " + message, settings.Separator);
         }
 
 
@@ -757,6 +673,7 @@ namespace ChatLogger
 
         public void Logout()
         {
+            wantOnline = false;
             user = null;
             isRunning = false;
             IsLoggedIn = false;
@@ -774,7 +691,12 @@ namespace ChatLogger
 
             // for this example, we'll print the output to the console
             Console.WriteLine("MyListener - {0}: {1}", category, msg);
-            File.AppendAllText(Program.ExecutablePath + "/logs.txt", DateTime.Now.ToString() + "  " + category + msg + "\n");
+            lock (this)
+            {
+                string path = Path.Combine(Program.ExecutablePath, "logs.txt");
+                if (File.Exists(path) && new FileInfo(path).Length > 5 * 1024 * 1024) File.Delete(path);
+                File.AppendAllText(path, DateTime.Now + "  " + category + msg + Environment.NewLine);
+            }
         }
     }
 }

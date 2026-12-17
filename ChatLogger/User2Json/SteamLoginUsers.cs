@@ -12,7 +12,7 @@ namespace ChatLogger.User2Json
             PersonaName = volvo.Value[@"PersonaName"].ToString();
             RememberPassword = int.Parse(volvo.Value[@"RememberPassword"].ToString()) == 1;
             //MostRecent = int.Parse(volvo.Value[@"Mostrecent"].ToString()) == 1;
-            LastLoginTime = volvo.Value[@"Timestamp"].ToString();
+            LastLoginTime = volvo.Value[@"timestamp"].ToString();
             //Helpers.Extensions.GetTime(volvo.Value[@"Timestamp"].ToString());
         }
 

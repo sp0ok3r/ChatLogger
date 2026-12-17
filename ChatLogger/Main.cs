@@ -17,6 +17,8 @@ using ChatLogger.User2Json;
 using System.Threading;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http;
+using Newtonsoft.Json.Linq;
 using System.Media;
 using MetroFramework;
 using Win32Interop.Methods;
@@ -44,35 +46,58 @@ namespace ChatLogger
         HandleLogin handleLogin = new HandleLogin();
 
 
-        private void UpdateChecker()
+        private async Task UpdateChecker()
         {
             try
             {
-                using (WebClient client = new WebClient())
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                using (var client = new HttpClient())
                 {
-                    string updateCheck = client.DownloadString(Program.spkDomain + "update.php");
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("ChatLogger");
+                    var release = JObject.Parse(await client.GetStringAsync("https://api.github.com/repos/sp0ok3r/ChatLogger/releases/latest"));
+                    string latest = (string)release["tag_name"];
 
-                    if (updateCheck != Program.Version)
+                    var settings = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+                    settings.LastTimeCheckedUpdate = DateTime.Now.ToString();
+                    File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(settings, Formatting.Indented));
+
+                    if (System.Version.TryParse(latest.TrimStart('v'), out var remote) && remote > System.Version.Parse(Program.Version))
                     {
+                        new Update(latest, (string)release["body"]).Show();
                         this.Hide();
-                        this.Enabled = false;
-
-                        Console.WriteLine("New update: " + updateCheck);
-                        Form Update = new Update(updateCheck);
-                        Update.Show();
-                    }
-                    else
-                    {
-                        this.Enabled = true;
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                Console.WriteLine("sp0ok3r down :c");
-                InfoForm.InfoHelper.CustomMessageBox.Show("Alert", "Check for new updates. https://github.com/sp0ok3r/ChatLogger");
-                // Process.Start("https://github.com/sp0ok3r/ChatLogger/releases");
-                // Application.Exit();
+                Console.WriteLine("Update check failed: " + ex.Message);
+            }
+        }
+
+        private bool loadingImages;
+
+        private async Task LoadProfileImages()
+        {
+            if (loadingImages) return;
+            loadingImages = true;
+            try
+            {
+                ulong id = HandleLogin.CurrentSteamID;
+                picBox_SteamAvatar.ImageLocation = await Task.Run(() => HandleLogin.GetAvatarLink(id));
+
+                using (var client = new HttpClient())
+                {
+                    byte[] data = await client.GetByteArrayAsync("https://flagcdn.com/w20/" + HandleLogin.UserCountry.ToLower() + ".png");
+                    btnLabel_PersonaAndFlag.Image = Image.FromStream(new MemoryStream(data));
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Could not load profile images: " + ex.Message);
+            }
+            finally
+            {
+                loadingImages = false;
             }
         }
 
@@ -81,7 +106,7 @@ namespace ChatLogger
             switch (e.Mode)
             {
                 case PowerModes.Resume:
-                    // AccountLogin.steamClient.Disconnect();
+                    handleLogin.OnResume();
                     break;
                 case PowerModes.Suspend:
                     //AccountLogin.steamClient.Disconnect();
@@ -138,7 +163,7 @@ namespace ChatLogger
             DateTime old = DateTime.Parse(Settingslist.LastTimeCheckedUpdate);
             if (Settingslist.LastTimeCheckedUpdate.Length > 0 && (now - old).TotalDays > 30) //check for update 30 days later
             {
-                UpdateChecker();
+                _ = UpdateChecker();
             }
             File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
 
@@ -268,12 +293,9 @@ namespace ChatLogger
             foreach (var user in _users)
             {
                 var list = JsonConvert.DeserializeObject<UserSettings.RootObject>(File.ReadAllText(Program.AccountsJsonFile));
-                foreach (var a in list.Accounts)
+                if (list.Accounts.Any(a => a.username == user.AccountName))
                 {
-                    if (a.username == user.AccountName)
-                    {
-                        return;
-                    }
+                    continue;
                 }
 
                 list.Accounts.Add(new UserAccounts
@@ -516,10 +538,7 @@ namespace ChatLogger
 
                     if (picBox_SteamAvatar.Image == null && btnLabel_PersonaAndFlag.Image == null)
                     {
-                        picBox_SteamAvatar.ImageLocation = HandleLogin.GetAvatarLink(HandleLogin.CurrentSteamID);
-
-                        byte[] data = new WebClient().DownloadData("https://flagcdn.com/w20/" + HandleLogin.UserCountry.ToLower() + ".png");//https://flagcdn.com/16x12/
-                        btnLabel_PersonaAndFlag.Image = Image.FromStream(new MemoryStream(data));
+                        _ = LoadProfileImages();
                     }
 
                     btnLabel_PersonaAndFlag.Invoke(new Action(() => btnLabel_PersonaAndFlag.Text = " " + HandleLogin.UserPersonaName));
@@ -562,7 +581,6 @@ namespace ChatLogger
             }
             catch (Exception ewe)
             {
-                InfoForm.InfoHelper.CustomMessageBox.Show("Error", e.ToString());
                 Console.WriteLine(ewe);
             }
         }
@@ -919,11 +937,6 @@ namespace ChatLogger
             Form AddAcc = new AddAcc();
             AddAcc.FormClosed += HandleFormAddAccClosed;
             AddAcc.Show();
-
-        }
-
-        private void metroToggle1_CheckedChanged(object sender, EventArgs e)
-        {
 
         }
     }

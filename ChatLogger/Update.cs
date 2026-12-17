@@ -15,10 +15,11 @@ namespace ChatLogger
     public partial class Update : MetroFramework.Forms.MetroForm
     {
         private static string newVersion;
-        public Update(string up)
+        public Update(string up, string changelog)
         {
             InitializeComponent();
             newVersion = up;
+            txtBox_changelog.Text += changelog;
             lbl_infoversion.Text = up;
             this.components.SetStyle(this);
             this.FormBorderStyle = FormBorderStyle.None;
@@ -31,40 +32,16 @@ namespace ChatLogger
         private void Update_Shown(object sender, EventArgs e)
         {
             this.Activate();
-            RetrieveChangelog();
         }
         private void Update_FormClosed(object sender, FormClosedEventArgs e)
         {
             Application.Exit();
         }
 
-        public void RetrieveChangelog()
-        {
-            try
-            {
-                using (WebClient client = new WebClient())
-                {
-                    client.Encoding = System.Text.Encoding.UTF8;
-                    txtBox_changelog.Text += client.DownloadString(Program.spkDomain + "update-changelog.php");
-                }
-            }
-            catch (Exception)
-            {
-                InfoForm.InfoHelper.CustomMessageBox.Show("Error", "sp0ok3r.tk is down, entering in another link!");
-                Process.Start("https://github.com/sp0ok3r/ChatLogger/releases");
-            }
-        }
-
-
         private void btn_installupdate_Click(object sender, EventArgs e)
         {
             Process.Start(Program.ExecutablePath);
-            Process.Start("https://github.com/sp0ok3r/ChatLogger/releases");
-            Process.Start("https://github.com/sp0ok3r/ChatLogger/releases/download/"+ newVersion + "/ChatLogger"+newVersion+ ".zip");
-            //              https://github.com/sp0ok3r/ChatLogger/releases/download/1.0.4/ChatLogger1.0.4.zip
-
-            var SettingsList = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
-            SettingsList.LastTimeCheckedUpdate = DateTime.Now.ToString();
+            Process.Start("https://github.com/sp0ok3r/ChatLogger/releases/tag/" + Uri.EscapeDataString(newVersion));
         }
     }
 }

@@ -15,35 +15,24 @@ namespace ChatLogger
 
         public Task<string> GetDeviceCodeAsync(bool previousCodeWasIncorrect)
         {
-            SteamGuard SteamGuard = new SteamGuard("Phone", HandleLogin.CurrentUsername, previousCodeWasIncorrect);// add user name
-            SteamGuard.ShowDialog();
-
-            bool UserInputCode = true;
-
-            while (UserInputCode)
-            {
-                
-                if (SteamGuard.AuthCode.Length == 5) // Wait for user input
-                {
-                    UserInputCode = false;
-                }
-            }
-
-            return Task.FromResult(SteamGuard.AuthCode);
+            return AskForCode("Phone", previousCodeWasIncorrect);
         }
 
         public Task<string> GetEmailCodeAsync(string email, bool previousCodeWasIncorrect)
         {
-            SteamGuard SteamGuard = new SteamGuard("Email", HandleLogin.CurrentUsername, previousCodeWasIncorrect);// add user name
-            SteamGuard.ShowDialog();
+            return AskForCode("Email", previousCodeWasIncorrect);
+        }
 
-            bool UserInputCode = true;
-            while (UserInputCode)
+        private static Task<string> AskForCode(string type, bool previousCodeWasIncorrect)
+        {
+            using (var dialog = new SteamGuard(type, HandleLogin.CurrentUsername, previousCodeWasIncorrect))
             {
-                if (SteamGuard.AuthCode.Length == 5) // Wait for user input
-                {
-                    UserInputCode = false;
-                }
+                dialog.ShowDialog();
+            }
+
+            if (SteamGuard.AuthCode.Length != 5)
+            {
+                throw new OperationCanceledException("Steam Guard was cancelled.");
             }
 
             return Task.FromResult(SteamGuard.AuthCode);

@@ -15,6 +15,7 @@ namespace ChatLogger
         public SteamGuard(string EmailorPhone,string user,bool lastcodeError)
         {
             InitializeComponent(); this.Activate();
+            AuthCode = "";
             this.components.SetStyle(this);
             this.FormBorderStyle = FormBorderStyle.None;
             Region = Region.FromHrgn(Gdi32.CreateRoundRectRgn(0, 0, Width, Height, 5, 5));
@@ -53,9 +54,10 @@ namespace ChatLogger
 
         private void btn_submit_Click(object sender, EventArgs e)
         {
-            if (AuthCode != "")
+            string code = txtBox_Code.Text.Trim();
+            if (code.Length == 5)
             {
-                AuthCode = txtBox_Code.Text;
+                AuthCode = code;
                 this.Close();
             }
         }

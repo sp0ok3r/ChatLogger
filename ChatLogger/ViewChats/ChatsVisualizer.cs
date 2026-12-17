@@ -18,7 +18,6 @@ using System.Web.UI.WebControls;
 using System.Web.UI.WebControls.WebParts;
 using Awesomium.Core;
 using Awesomium.Windows.Forms;
-using chatlogger2.Steam;
 
 namespace ChatLogger.ViewChats
 {
