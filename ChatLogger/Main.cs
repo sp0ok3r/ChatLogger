@@ -1,6 +1,8 @@
 ﻿using ChatLogger.UserSettings;
 using Newtonsoft.Json;
 using System;
+using System.Text.RegularExpressions;
+using System.Globalization;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -28,10 +30,8 @@ using System.Timers;
 using static SteamKit2.Internal.CMsgRemoteClientBroadcastStatus;
 using static System.Windows.Forms.VisualStyles.VisualStyleElement.StartPanel;
 using MetroFramework.Forms;
-using MistClient;
 using static SteamKit2.GC.Dota.Internal.CMsgDOTABotDebugInfo;
 using SteamKit2;
-using Awesomium.Core;
 
 namespace ChatLogger
 {
@@ -46,6 +46,14 @@ namespace ChatLogger
         HandleLogin handleLogin = new HandleLogin();
 
 
+        private static bool TryParseVersion(string text, out System.Version version)
+        {
+            // Accepts "1.0.5", "v1.0.5" and "1.0.3a" (the letter is ignored)
+            version = null;
+            var m = Regex.Match(text ?? "", @"\d+(\.\d+){1,3}");
+            return m.Success && System.Version.TryParse(m.Value, out version);
+        }
+
         private async Task UpdateChecker()
         {
             try
@@ -54,17 +62,48 @@ namespace ChatLogger
                 using (var client = new HttpClient())
                 {
                     client.DefaultRequestHeaders.UserAgent.ParseAdd("ChatLogger");
-                    var release = JObject.Parse(await client.GetStringAsync("https://api.github.com/repos/sp0ok3r/ChatLogger/releases/latest"));
-                    string latest = (string)release["tag_name"];
+                    string api = "https://api.github.com/repos/sp0ok3r/ChatLogger/";
 
+                    string latestTag = null, notes = "", pageUrl = null;
+                    System.Version latest = null;
+
+                    // 1) Latest published release
+                    var response = await client.GetAsync(api + "releases/latest");
+                    if (response.IsSuccessStatusCode)
+                    {
+                        var release = JObject.Parse(await response.Content.ReadAsStringAsync());
+                        latestTag = (string)release["tag_name"];
+                        notes = (string)release["body"] ?? "";
+                        pageUrl = (string)release["html_url"];
+                        TryParseVersion(latestTag, out latest);
+                    }
+                    else
+                    {
+                        // 2) No published release (404): use the highest tag instead
+                        var tags = JArray.Parse(await client.GetStringAsync(api + "tags"));
+                        foreach (var tag in tags)
+                        {
+                            string name = (string)tag["name"];
+                            if (TryParseVersion(name, out var v) && (latest == null || v > latest))
+                            {
+                                latest = v;
+                                latestTag = name;
+                            }
+                        }
+                        if (latestTag != null) pageUrl = "https://github.com/sp0ok3r/ChatLogger/releases/tag/" + Uri.EscapeDataString(latestTag);
+                    }
+
+                    // Remember the check only after it worked, so a failure is retried next start
                     var settings = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
-                    settings.LastTimeCheckedUpdate = DateTime.Now.ToString();
+                    settings.LastTimeCheckedUpdate = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
                     File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(settings, Formatting.Indented));
 
-                    if (System.Version.TryParse(latest.TrimStart('v'), out var remote) && remote > System.Version.Parse(Program.Version))
+                    if (latest != null && latest > System.Version.Parse(Program.Version))
                     {
-                        new Update(latest, (string)release["body"]).Show();
-                        this.Hide();
+                        Invoke(new Action(() =>
+                        {
+                            new Update(latestTag, notes, pageUrl).Show();
+                        }));
                     }
                 }
             }
@@ -75,6 +114,7 @@ namespace ChatLogger
         }
 
         private bool loadingImages;
+        private ulong avatarLoadedFor;
 
         private async Task LoadProfileImages()
         {
@@ -153,20 +193,13 @@ namespace ChatLogger
         {
             var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
 
-            DateTime now = DateTime.Now;
-
-            if (Settingslist.LastTimeCheckedUpdate == null || Settingslist.LastTimeCheckedUpdate.Length == 0)
-            {
-                Settingslist.LastTimeCheckedUpdate = now.ToString();
-            }
-
-            DateTime old = DateTime.Parse(Settingslist.LastTimeCheckedUpdate);
-            if (Settingslist.LastTimeCheckedUpdate.Length > 0 && (now - old).TotalDays > 30) //check for update 30 days later
+            // Check for updates at most once a day (also on first run)
+            bool due = !DateTime.TryParse(Settingslist.LastTimeCheckedUpdate, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime last)
+                       || (DateTime.Now - last).TotalHours >= 24;
+            if (due)
             {
                 _ = UpdateChecker();
             }
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
-
 
             if (Settingslist.startupAcc != 0)
             {
@@ -536,8 +569,13 @@ namespace ChatLogger
                     panel_steamStates.Visible = true;
                     picBox_SteamAvatar.Visible = true;
 
-                    if (picBox_SteamAvatar.Image == null && btnLabel_PersonaAndFlag.Image == null)
+                    // Reload when a different account logs in, so the old avatar/flag never stays on top
+                    if (avatarLoadedFor != HandleLogin.CurrentSteamID)
                     {
+                        avatarLoadedFor = HandleLogin.CurrentSteamID;
+                        picBox_SteamAvatar.ImageLocation = null;
+                        picBox_SteamAvatar.Image = null;
+                        btnLabel_PersonaAndFlag.Image = null;
                         _ = LoadProfileImages();
                     }
 
@@ -551,9 +589,23 @@ namespace ChatLogger
                     lbl_recording.Text = "Recording...";
 
                 }
+                else if (HandleLogin.IsReconnecting)
+                {
+                    // Connection lost: keep the avatar, name and history, just show the state
+                    btn_login2selected.Enabled = false;
+                    panel_steamStates.BackColor = Color.Orange;
+                    progressRecord.Visible = false;
+                    lbl_recording.Visible = true;
+                    lbl_recording.Text = "Reconnecting...";
+                }
                 else
                 {
                     TrolhaHistory.Stop();
+
+                    avatarLoadedFor = 0;
+                    picBox_SteamAvatar.ImageLocation = null;
+                    picBox_SteamAvatar.Image = null;
+                    btnLabel_PersonaAndFlag.Image = null;
 
                     richtxtbox_HistoryLogs.Clear();
                     richtxtbox_HistoryLogs.Text = "Waiting for loggin...";

@@ -1,4 +1,4 @@
-﻿using Awesomium.Windows.Forms;
+﻿
 
 namespace ChatLogger.ViewChats
 {

@@ -8,8 +8,8 @@ namespace ChatLogger
     {
         public static readonly string BOTNAME = "ChatLogger";
 
-        public static readonly string spkDomain = "http://sp0ok3r.duckdns.org/sp0ok3r/ChatLogger/";
-        public static readonly string Version = "1.0.5";
+        public static readonly string spkDomain = "";
+        public static readonly string Version = "1.0.6";
 
 
         public static readonly string ExecutablePath = Path.GetDirectoryName(Application.ExecutablePath);

@@ -58,14 +58,6 @@
     <Prefer32Bit>true</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Awesomium.Core, Version=1.7.5.0, Culture=neutral, PublicKeyToken=e1a0d7c8071a5214, processorArchitecture=x86">
-      <HintPath>..\packages\Awesomium.Windows.Forms.Unofficial.1.7.5.0\lib\Awesomium.Core.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="Awesomium.Windows.Forms, Version=1.7.5.0, Culture=neutral, PublicKeyToken=9bd24830fbe304a0, processorArchitecture=x86">
-      <HintPath>..\packages\Awesomium.Windows.Forms.Unofficial.1.7.5.0\lib\Awesomium.Windows.Forms.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
     <Reference Include="Gameloop.Vdf, Version=0.6.2.0, Culture=neutral, processorArchitecture=MSIL">
       <HintPath>..\packages\Gameloop.Vdf.0.6.2\lib\net45\Gameloop.Vdf.dll</HintPath>
       <Private>True</Private>
@@ -229,12 +221,6 @@
     <Compile Include="ViewChats\ChatsVisualizer.Designer.cs">
       <DependentUpon>ChatsVisualizer.cs</DependentUpon>
     </Compile>
-    <Compile Include="ViewChats\Friends.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="ViewChats\Friends.Designer.cs">
-      <DependentUpon>Friends.cs</DependentUpon>
-    </Compile>
     <EmbeddedResource Include="AddAcc.resx">
       <DependentUpon>AddAcc.cs</DependentUpon>
     </EmbeddedResource>
@@ -265,9 +251,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="ViewChats\ChatsVisualizer.resx">
       <DependentUpon>ChatsVisualizer.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="ViewChats\Friends.resx">
-      <DependentUpon>Friends.cs</DependentUpon>
     </EmbeddedResource>
     <None Include="packages.config">
       <SubType>Designer</SubType>

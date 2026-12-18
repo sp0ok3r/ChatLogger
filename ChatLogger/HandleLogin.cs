@@ -54,7 +54,7 @@ namespace ChatLogger
 
         public static ulong CurrentSteamID = 0;
 
-        public static string AvatarPrefix = "http://cdn.akamai.steamstatic.com/steamcommunity/public/images/avatars/";
+        public static string AvatarPrefix = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/avatars/";
         public static string AvatarSuffix = "_full.jpg";
 
         public static string avatar;
@@ -67,7 +67,8 @@ namespace ChatLogger
 
         // Auto-reconnect state
         private volatile bool wantOnline;
-        private volatile bool reconnecting;
+        private static volatile bool reconnecting;
+        public static bool IsReconnecting => reconnecting;
         private volatile EResult lastLogonResult;
         private string lastAccountName;
         private uint lastLoginId;
