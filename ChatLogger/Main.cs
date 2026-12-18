@@ -27,10 +27,8 @@ using Win32Interop.Methods;
 using MetroFramework.Controls;
 using Microsoft.Win32;
 using System.Timers;
-using static SteamKit2.Internal.CMsgRemoteClientBroadcastStatus;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.StartPanel;
 using MetroFramework.Forms;
-using static SteamKit2.GC.Dota.Internal.CMsgDOTABotDebugInfo;
+
 using SteamKit2;
 
 namespace ChatLogger
@@ -94,9 +92,9 @@ namespace ChatLogger
                     }
 
                     // Remember the check only after it worked, so a failure is retried next start
-                    var settings = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+                    var settings = SettingsStore.Load();
                     settings.LastTimeCheckedUpdate = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-                    File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(settings, Formatting.Indented));
+                    SettingsStore.Save(settings);
 
                     if (latest != null && latest > System.Version.Parse(Program.Version))
                     {
@@ -109,7 +107,7 @@ namespace ChatLogger
             }
             catch (Exception ex)
             {
-                Console.WriteLine("Update check failed: " + ex.Message);
+                AppLog.Warn("Update check failed: " + ex.Message);
             }
         }
 
@@ -133,7 +131,7 @@ namespace ChatLogger
             }
             catch (Exception ex)
             {
-                Console.WriteLine("Could not load profile images: " + ex.Message);
+                AppLog.Warn("Could not load profile images: " + ex.Message);
             }
             finally
             {
@@ -149,7 +147,6 @@ namespace ChatLogger
                     handleLogin.OnResume();
                     break;
                 case PowerModes.Suspend:
-                    //AccountLogin.steamClient.Disconnect();
                     break;
             }
         }
@@ -189,9 +186,47 @@ namespace ChatLogger
 
         }
 
+        // Run something on the UI thread (events from HandleLogin come from background threads)
+        private void RunOnUi(Action action)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(action);
+            }
+            catch (InvalidOperationException)
+            {
+                // the window is closing
+            }
+        }
+
+        // Asks for the password when there is no saved login and none was stored
+        private async Task LoginAsync(string username, string password)
+        {
+            if (string.IsNullOrEmpty(username)) return;
+
+            if (!TokenStore.Exists(username) && string.IsNullOrEmpty(password))
+            {
+                password = PasswordPrompt.Ask(this, username);
+                if (password == null) return; // cancelled
+            }
+
+            await handleLogin.StartLogin(username, password);
+        }
+
         private void Main_Shown(object sender, EventArgs e)
         {
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            if (AccountStore.RecoveredBackup != null || SettingsStore.RecoveredBackup != null)
+            {
+                InfoForm.InfoHelper.CustomMessageBox.Show("Error",
+                    "A data file was unreadable and has been reset. The old file was kept next to it (.corrupt-...).");
+            }
+
+            // The window updates when HandleLogin raises an event; this slow timer further down is only a safety net.
+            handleLogin.StateChanged += (s, args) => RunOnUi(() => RefreshState(null, null));
+            handleLogin.MessageLogged += (text, sent) => RunOnUi(() => OnMessageLogged(text, sent));
+
+            var Settingslist = SettingsStore.Load();
 
             // Check for updates at most once a day (also on first run)
             bool due = !DateTime.TryParse(Settingslist.LastTimeCheckedUpdate, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime last)
@@ -203,7 +238,7 @@ namespace ChatLogger
 
             if (Settingslist.startupAcc != 0)
             {
-                var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
+                var list = AccountStore.Load();
 
                 btn_login2selected.Enabled = false;
                 foreach (var a in list.Accounts)
@@ -215,14 +250,14 @@ namespace ChatLogger
                     }
                 }
 
-                _ = handleLogin.StartLogin(usernameJSON, passwordJSON);
+                _ = LoginAsync(usernameJSON, passwordJSON);
             }
 
-
-            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
-            t.Tick += new EventHandler(Trolha_Tick);
-            t.Interval = 2000;
-            t.Start();
+            System.Windows.Forms.Timer uiTimer = new System.Windows.Forms.Timer();
+            uiTimer.Tick += new EventHandler(RefreshState);
+            uiTimer.Interval = 10000;
+            uiTimer.Start();
+            RefreshState(null, null); // show the right state right away
 
             combox_Colors.SelectedIndex = Settingslist.startupColor;
             //
@@ -231,18 +266,7 @@ namespace ChatLogger
                 txtBox_saveSeparator.Text = Settingslist.Separator;
             }
 
-            if (Settingslist.PathLogs.Length > 0)
-            {
-                // txtBox_logDir.Text = Settingslist.PathLogs.Replace(@"\\", @"\");
-                txtBox_logDir.Text = Settingslist.PathLogs;
-            }
-            else
-            {
-                Settingslist.PathLogs = Program.ChatLogsFolder;
-                txtBox_logDir.Text = Program.ChatLogsFolder;
-                var convertedJson = JsonConvert.SerializeObject(Settingslist, new JsonSerializerSettings { Formatting = Formatting.Indented });
-                File.WriteAllText(Program.SettingsJsonFile, convertedJson);
-            }
+            txtBox_logDir.Text = Settingslist.PathLogs; // never empty: SettingsStore falls back to the default folder
 
             //Settings LOAD to Main Form
             toggle_startWindows.Checked = Settingslist.startup;
@@ -288,7 +312,7 @@ namespace ChatLogger
         {
             int i = 0;
             AccountsList_Grid.Rows.Clear();
-            var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile)).Accounts;
+            var list = AccountStore.Load().Accounts;
             foreach (var a in list.OrderByDescending(x => x.LastLoginTime))
             {
                 bool LoginK = true;
@@ -300,12 +324,12 @@ namespace ChatLogger
                 string[] row = { a.username, (a.SteamID).ToString(), (LoginK).ToString() };
                 AccountsList_Grid.Rows.Add(row);
 
-                if (File.Exists(Program.SentryFolder + a.username + "_tkn.data"))
+                if (TokenStore.Exists(a.username))
                 {
                     AccountsList_Grid.Rows[i].Cells[0].Style.ForeColor = Color.White;
                 }
 
-                if (a.password.Length != 0)
+                if (!string.IsNullOrEmpty(a.password))
                 {
                     AccountsList_Grid.Rows[i].Cells[0].Style.ForeColor = Color.White;
                 }
@@ -323,9 +347,11 @@ namespace ChatLogger
             {
                 throw new IOException(@"Cannot find saved users!");
             }
+
+            var list = AccountStore.Load();
+            bool changed = false;
             foreach (var user in _users)
             {
-                var list = JsonConvert.DeserializeObject<UserSettings.RootObject>(File.ReadAllText(Program.AccountsJsonFile));
                 if (list.Accounts.Any(a => a.username == user.AccountName))
                 {
                     continue;
@@ -340,9 +366,10 @@ namespace ChatLogger
                     SteamID = user.SteamId64,
                     LoginKey = "0"
                 });
-                var convertedJson = JsonConvert.SerializeObject(list, new JsonSerializerSettings { Formatting = Formatting.Indented });
-                File.WriteAllText(Program.AccountsJsonFile, convertedJson);
+                changed = true;
             }
+
+            if (changed) AccountStore.Save(list);
         }
 
 
@@ -353,44 +380,30 @@ namespace ChatLogger
                 SteamPath.Init();
             }
 
+            if (string.IsNullOrEmpty(SteamPath.SteamLocation))
+            {
+                throw new IOException("Steam installation not found");
+            }
+
             dynamic volvo = VdfConvert.Deserialize(File.ReadAllText(SteamPath.SteamLocation + @"\config\loginusers.vdf"));
             VToken v2 = volvo.Value;
             return v2.Children().Select(child => new SteamLoginUsers((VProperty)child)).OrderByDescending(user => user.LastLoginTime).ToList();
         }
 
 
-        private void Form1_Load(object sender, EventArgs e)
+        private void Main_Load(object sender, EventArgs e)
         {
-            if (!File.Exists(Program.AccountsJsonFile))
-            {
-                var DefaultJson = "{Accounts: []}";
-                File.WriteAllText(Program.AccountsJsonFile, DefaultJson);
-            }
-
             try // Saved some gamers
             {
                 LoginusersVDF_ToFile();
             }
             catch (Exception x)
             {
-                Console.WriteLine("Directory not found, but starting anyway..." + x);
+                AppLog.Warn("Could not import the Steam accounts (starting anyway): " + x.Message);
             }
 
-            if (!File.Exists(Program.SettingsJsonFile))
-            {
-                var DefaultJson = "{}";
-                File.WriteAllText(Program.SettingsJsonFile, DefaultJson);
-            }
-
-            if (!File.Exists(Program.SentryFolder))
-            {
-                Directory.CreateDirectory(Program.SentryFolder);
-            }
-
-            if (!File.Exists(Program.ChatLogsFolder))
-            {
-                Directory.CreateDirectory(Program.ChatLogsFolder);
-            }
+            Directory.CreateDirectory(Program.SentryFolder);
+            Directory.CreateDirectory(Program.ChatLogsFolder);
             RefreshAccountList();
         }
         private void HandleFormAddAccClosed(Object sender, FormClosedEventArgs e)
@@ -436,92 +449,32 @@ namespace ChatLogger
         }
 
 
-        public void btn_login2selected_Click(object sender, EventArgs e)
+        public async void btn_login2selected_Click(object sender, EventArgs e)
         {
-
             if (string.IsNullOrEmpty(SelectedUser))
             {
                 InfoForm.InfoHelper.CustomMessageBox.Show("Info", "Please select an account!");
                 return;
             }
 
-            var accounts = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile)).Accounts;
-            var matchedAccount = accounts.Find(a => a.username == SelectedUser);
+            var account = AccountStore.Load().Accounts.Find(a => a.username == SelectedUser);
+            if (account == null) return;
 
+            btn_login2selected.Enabled = false;
+            usernameJSON = account.username;
+            passwordJSON = account.password;
 
-            if (matchedAccount != null)
+            try
             {
-                btn_login2selected.Enabled = false;
-
-                if (File.Exists(Program.SentryFolder + matchedAccount.username + "_tkn.data"))
-                {
-                    // Handle the case where the token file exists
-                }
-                else if (string.IsNullOrEmpty(matchedAccount.password))
-                {
-                    InfoForm.InfoHelper.CustomMessageBox.Show("Info", "Please add password to: " + matchedAccount.username);
-                    return; // Exit the function if the password is missing
-                }
-
-                usernameJSON = matchedAccount.username;
-                passwordJSON = matchedAccount.password;
-                // Execution will continue here without the need for `break`
-
-                // Start Login
-                _ = handleLogin.StartLogin(usernameJSON, passwordJSON);
-
+                await LoginAsync(account.username, account.password);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(ex, "Login button");
             }
 
-
-
-            //var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
-
-            //btn_login2selected.Enabled = false;
-            //foreach (var a in list.Accounts)
-            //{
-            //    if (a.username == SelectedUser)
-            //    {
-            //        if (File.Exists(Program.SentryFolder + SelectedUser + "_tkn.data"))
-            //        {
-
-            //        }
-            //        else if (string.IsNullOrEmpty(a.password))
-            //        {
-            //            InfoForm.InfoHelper.CustomMessageBox.Show("Info", "Please add password to: " + a.username);
-            //            return;
-            //        }
-            //        usernameJSON = a.username;
-            //        passwordJSON = a.password;
-            //    }
-            //}
+            RefreshState(null, null); // enables the button again if nothing is going on (e.g. the password prompt was cancelled)
         }
-
-        //private void btn_login2selected_Click(object sender, EventArgs e)
-        //{
-        //    if (string.IsNullOrEmpty(SelectedUser))
-        //    {
-        //        InfoForm.InfoHelper.CustomMessageBox.Show("Info", "Please select an account!");
-        //        return;
-        //    }
-        //    var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
-        //    foreach (var a in list.Accounts)
-        //    {
-        //        if (a.username == SelectedUser)
-        //        {
-        //            if (string.IsNullOrEmpty(a.password))
-        //            {
-        //                InfoForm.InfoHelper.CustomMessageBox.Show("Info", "Please add password to: " + a.username);
-        //                return;
-        //            }
-        //            usernameJSON = a.username;
-        //            passwordJSON = a.password;
-        //        }
-        //    }
-        //    // Start Login
-        //    Thread doLogin = new Thread(() => AccountLogin.UserSettingsGather(usernameJSON, passwordJSON));
-        //    doLogin.Start();
-        //    btn_login2selected.Enabled = false;
-        //}
 
         private void Acc_ScrollBar_Scroll(object sender, ScrollEventArgs e)
         {
@@ -542,18 +495,18 @@ namespace ChatLogger
             //Process.Start("");
         }
 
-        private void Trolha_Tick(object sender, EventArgs e)
+        private void RefreshState(object sender, EventArgs e)
         {
             try
             {
-                if (HandleLogin.IsLoggedIn == true)//AccountLogin.IsLoggedIn
+                if (HandleLogin.IsLoggedIn)
                 {
                     btn_login2selected.Enabled = false;
 
-                    // se timer estiver desligado e combo estiver fora do 0 iniciar
-                    if ((!TrolhaHistory.Enabled) && combox_historysettings.SelectedIndex != 0)
+                    // first time after logging in, with the history turned on
+                    if (!historyPrimed && combox_historysettings.SelectedIndex != 0)
                     {
-                        TrolhaHistory.Start();
+                        historyPrimed = true;
 
                         richtxtbox_HistoryLogs.Clear();
                         richtxtbox_HistoryLogs.Text = "Waiting for new messages...";
@@ -600,7 +553,7 @@ namespace ChatLogger
                 }
                 else
                 {
-                    TrolhaHistory.Stop();
+                    historyPrimed = false;
 
                     avatarLoadedFor = 0;
                     picBox_SteamAvatar.ImageLocation = null;
@@ -622,7 +575,7 @@ namespace ChatLogger
                     picBox_SteamAvatar.Visible = false;
 
 
-                    btn_login2selected.Enabled = true;
+                    btn_login2selected.Enabled = !HandleLogin.IsConnecting;
                     btnLabel_PersonaAndFlag.Invoke(new Action(() => btnLabel_PersonaAndFlag.Text = "None"));
 
 
@@ -633,14 +586,15 @@ namespace ChatLogger
             }
             catch (Exception ewe)
             {
-                Console.WriteLine(ewe);
+                AppLog.Error(ewe, "RefreshState");
             }
         }
 
         public void AppendText(RichTextBox box, string text, bool AddNewLine = false) //Thanks Nathan Baulch
         {
 
-            if (box.Lines[0] == "Waiting for new messages...")
+            string firstLine = box.Lines.Length > 0 ? box.Lines[0] : "";
+            if (firstLine == "Waiting for new messages..." || firstLine == "Waiting for loggin...")
             {
                 box.Clear();
             }
@@ -662,60 +616,24 @@ namespace ChatLogger
             box.SelectionColor = box.ForeColor;
         }
 
-        private void TrolhaHistory_Tick(object sender, EventArgs e)
+        private bool historyPrimed;
+
+        // Called on the UI thread every time a chat message has been saved
+        private void OnMessageLogged(string text, bool sent)
         {
             try
             {
-                if ((HandleLogin.LastMessageSent != null) || (HandleLogin.LastMessageReceived != null))
-                {
-                    scrollbar_history.Maximum = richtxtbox_HistoryLogs.Lines.Count();
+                // 0 = off, 1 = only my messages, 2 = only the other person's, 3 = both
+                int mode = combox_historysettings.SelectedIndex;
+                bool show = mode == 3 || (mode == 1 && sent) || (mode == 2 && !sent);
+                if (!show) return;
 
-                    switch (combox_historysettings.SelectedIndex)
-                    {
-                        case 0:
-                            //Disabled
-                            break;
-                        case 1:
-                            //Only My Messages
-
-                            if ((HandleLogin.LastMessageSent != null) && DateTime.Parse(DateTime.Now.ToString("HH:mm:ss")) <= DateTime.Parse(HandleLogin.LastMessageSent.ToString().Split('[', ']')[1]))
-                            {
-                                AppendText(richtxtbox_HistoryLogs, HandleLogin.LastMessageSent, true);
-
-                            }
-                            break;
-                        case 2:
-                            //Only Sender Messages
-                            if ((HandleLogin.LastMessageReceived != null) && DateTime.Parse(DateTime.Now.ToString("HH:mm:ss")) <= DateTime.Parse(HandleLogin.LastMessageReceived.ToString().Split('[', ']')[1]))
-                            {
-                                AppendText(richtxtbox_HistoryLogs, HandleLogin.LastMessageReceived, true);
-
-                            }
-                            break;
-                        case 3:
-                            //(Sender + My) Messages
-
-                            if ((HandleLogin.LastMessageSent != null) && DateTime.Parse(DateTime.Now.ToString("HH:mm:ss")) <= DateTime.Parse(HandleLogin.LastMessageSent.ToString().Split('[', ']')[1]))
-                            {
-                                AppendText(richtxtbox_HistoryLogs, HandleLogin.LastMessageSent, true);
-
-                            }
-                            if ((HandleLogin.LastMessageReceived != null) && DateTime.Parse(DateTime.Now.ToString("HH:mm:ss")) <= DateTime.Parse(HandleLogin.LastMessageReceived.ToString().Split('[', ']')[1]))
-                            {
-                                AppendText(richtxtbox_HistoryLogs, HandleLogin.LastMessageReceived, true);
-
-                            }
-                            break;
-                    }
-                    HandleLogin.LastMessageReceived = null;
-                    HandleLogin.LastMessageSent = null;
-
-                }
-                return;
+                AppendText(richtxtbox_HistoryLogs, text, true);
+                scrollbar_history.Maximum = Math.Max(1, richtxtbox_HistoryLogs.Lines.Length);
             }
             catch (Exception err)
             {
-                Console.WriteLine("[TrolhaHistory] - err: " + err);
+                AppLog.Error(err, "OnMessageLogged");
             }
         }
 
@@ -742,7 +660,7 @@ namespace ChatLogger
 
         private void toggle_startWindows_CheckedChanged(object sender, EventArgs e)
         {
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
 
             if (toggle_startWindows.Checked)
             {
@@ -758,12 +676,12 @@ namespace ChatLogger
                 Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", true);
                 key.DeleteValue("ChatLogger", false);
             }
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
+            SettingsStore.Save(Settingslist);
         }
 
         private void chck_Minimized_CheckedChanged(object sender, EventArgs e)
         {
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
 
             if (chck_Minimized.Checked)
             {
@@ -773,12 +691,12 @@ namespace ChatLogger
             {
                 Settingslist.startMinimized = false;
             }
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
+            SettingsStore.Save(Settingslist);
         }
 
         private void toggle_playSound_CheckedChanged(object sender, EventArgs e)
         {
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
             if (toggle_playSound.Checked)
             {
                 Settingslist.playsound = true;
@@ -787,18 +705,18 @@ namespace ChatLogger
             {
                 Settingslist.playsound = false;
             }
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
+            SettingsStore.Save(Settingslist);
         }
 
         private void btn_separationSave_Click(object sender, EventArgs e)
         {
             if (!String.IsNullOrEmpty(txtBox_saveSeparator.Text))
             {
-                var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+                var Settingslist = SettingsStore.Load();
 
                 Settingslist.Separator = txtBox_saveSeparator.Text;
 
-                File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
+                SettingsStore.Save(Settingslist);
             }
             else
             {
@@ -810,7 +728,7 @@ namespace ChatLogger
         {
             if (HandleLogin.IsLoggedIn == true)
             {
-                var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+                var Settingslist = SettingsStore.Load();
                 string file = Settingslist.PathLogs + @"\" + HandleLogin.steamID;
                 if (Directory.Exists(file))
                 {
@@ -829,11 +747,11 @@ namespace ChatLogger
 
         private void combox_Colors_SelectedIndexChanged(object sender, EventArgs e)
         {
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
 
             Settingslist.startupColor = combox_Colors.SelectedIndex;
 
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, new JsonSerializerSettings { Formatting = Formatting.Indented }));
+            SettingsStore.Save(Settingslist);
 
             this.components.SetStyle(this);
             this.Refresh();
@@ -847,21 +765,21 @@ namespace ChatLogger
 
                 if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(fbd.SelectedPath))
                 {
-                    var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+                    var Settingslist = SettingsStore.Load();
 
                     Settingslist.PathLogs = fbd.SelectedPath;
                     txtBox_logDir.Text = fbd.SelectedPath;
-                    File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, new JsonSerializerSettings { Formatting = Formatting.Indented }));
+                    SettingsStore.Save(Settingslist);
                 }
             }
         }
 
         private void link_usedefaultPath_Click(object sender, EventArgs e)
         {
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
             Settingslist.PathLogs = Program.ChatLogsFolder;
             txtBox_logDir.Text = Program.ChatLogsFolder;
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, new JsonSerializerSettings { Formatting = Formatting.Indented }));
+            SettingsStore.Save(Settingslist);
         }
 
         private void Main_FormClosed(object sender, FormClosedEventArgs e)
@@ -887,7 +805,7 @@ namespace ChatLogger
 
         private void toggle_hideInTask_CheckedChanged(object sender, EventArgs e)
         {
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
             if (toggle_hideInTask.Checked)
             {
                 Settingslist.hideInTaskBar = true;
@@ -898,7 +816,7 @@ namespace ChatLogger
                 Settingslist.hideInTaskBar = false;
                 this.ShowInTaskbar = true;
             }
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
+            SettingsStore.Save(Settingslist);
         }
 
         private void Main_Resize(object sender, EventArgs e)
@@ -934,9 +852,9 @@ namespace ChatLogger
         private void combox_historysettings_SelectedIndexChanged(object sender, EventArgs e)
         {
 
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
             Settingslist.HistorySettings = combox_historysettings.SelectedIndex;
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
+            SettingsStore.Save(Settingslist);
 
         }
 
@@ -961,7 +879,7 @@ namespace ChatLogger
 
         }
 
-        private void metroButton2_Click(object sender, EventArgs e)
+        private void btn_openChatsView_Click(object sender, EventArgs e)
         {
             Form EditAcc = new ViewChats.ChatsVisualizer();
             // EditAcc.FormClosed += HandleFormEditAccClosed;

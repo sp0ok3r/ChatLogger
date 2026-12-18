@@ -124,7 +124,7 @@
     <value>True</value>
   </metadata>
   <metadata name="contextmenu_gridAccs.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
-    <value>562, -1</value>
+    <value>354, 4</value>
   </metadata>
   <metadata name="metroStyleManager.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
     <value>17, -1</value>
@@ -3674,10 +3674,4 @@
         AQAAgAEAAIABAACAAwAAgAcAAA==
 </value>
   </data>
-  <metadata name="Trolha.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
-    <value>351, -1</value>
-  </metadata>
-  <metadata name="TrolhaHistory.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
-    <value>438, -1</value>
-  </metadata>
 </root>

@@ -1,5 +1,4 @@
 ﻿
-
 namespace ChatLogger.ViewChats
 {
     partial class ChatsVisualizer

@@ -29,13 +29,12 @@
         private void InitializeComponent()
         {
             this.components = new System.ComponentModel.Container();
-            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle4 = new System.Windows.Forms.DataGridViewCellStyle();
-            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle5 = new System.Windows.Forms.DataGridViewCellStyle();
-            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle6 = new System.Windows.Forms.DataGridViewCellStyle();
+            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle1 = new System.Windows.Forms.DataGridViewCellStyle();
+            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle2 = new System.Windows.Forms.DataGridViewCellStyle();
+            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle3 = new System.Windows.Forms.DataGridViewCellStyle();
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(Main));
             this.ChatLoggerTabControl = new MetroFramework.Controls.MetroTabControl();
             this.metroTab_AddAcc = new MetroFramework.Controls.MetroTabPage();
-            this.btn_openChatsView = new MetroFramework.Controls.MetroButton();
             this.btn_login2selected = new MetroFramework.Controls.MetroButton();
             this.Acc_ScrollBar = new MetroFramework.Controls.MetroScrollBar();
             this.btn_editAcc = new MetroFramework.Controls.MetroButton();
@@ -62,6 +61,7 @@
             this.metroLabel4 = new MetroFramework.Controls.MetroLabel();
             this.link_usedefaultPath = new MetroFramework.Controls.MetroLink();
             this.metroTab_History = new MetroFramework.Controls.MetroTabPage();
+            this.btn_openChatsView = new MetroFramework.Controls.MetroButton();
             this.scrollbar_history = new MetroFramework.Controls.MetroScrollBar();
             this.richtxtbox_HistoryLogs = new System.Windows.Forms.RichTextBox();
             this.metroLabel2 = new MetroFramework.Controls.MetroLabel();
@@ -102,8 +102,6 @@
             this.notifyIcon_ChatLogger = new System.Windows.Forms.NotifyIcon(this.components);
             this.progressRecord = new MetroFramework.Controls.MetroProgressSpinner();
             this.lbl_recording = new MetroFramework.Controls.MetroLabel();
-            this.Trolha = new System.Windows.Forms.Timer(this.components);
-            this.TrolhaHistory = new System.Windows.Forms.Timer(this.components);
             this.ChatLoggerTabControl.SuspendLayout();
             this.metroTab_AddAcc.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.AccountsList_Grid)).BeginInit();
@@ -136,7 +134,6 @@
             // metroTab_AddAcc
             // 
             this.metroTab_AddAcc.BackColor = System.Drawing.Color.Transparent;
-            this.metroTab_AddAcc.Controls.Add(this.btn_openChatsView);
             this.metroTab_AddAcc.Controls.Add(this.btn_login2selected);
             this.metroTab_AddAcc.Controls.Add(this.Acc_ScrollBar);
             this.metroTab_AddAcc.Controls.Add(this.btn_editAcc);
@@ -157,23 +154,6 @@
             this.metroTab_AddAcc.VerticalScrollbarBarColor = true;
             this.metroTab_AddAcc.VerticalScrollbarHighlightOnWheel = false;
             this.metroTab_AddAcc.VerticalScrollbarSize = 10;
-            // 
-            // btn_openChatsView
-            // 
-            this.btn_openChatsView.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(34)))), ((int)(((byte)(34)))), ((int)(((byte)(34)))));
-            this.btn_openChatsView.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(204)))), ((int)(((byte)(204)))), ((int)(((byte)(204)))));
-            this.btn_openChatsView.Location = new System.Drawing.Point(220, 376);
-            this.btn_openChatsView.Name = "btn_openChatsView";
-            this.btn_openChatsView.Size = new System.Drawing.Size(76, 42);
-            this.btn_openChatsView.TabIndex = 29;
-            this.btn_openChatsView.TabStop = false;
-            this.btn_openChatsView.Text = "ChatView";
-            this.btn_openChatsView.Theme = MetroFramework.MetroThemeStyle.Dark;
-            this.btn_openChatsView.UseCustomBackColor = true;
-            this.btn_openChatsView.UseCustomForeColor = true;
-            this.btn_openChatsView.UseSelectable = true;
-            this.btn_openChatsView.UseStyleColors = true;
-            this.btn_openChatsView.Click += new System.EventHandler(this.metroButton2_Click);
             // 
             // btn_login2selected
             // 
@@ -253,27 +233,27 @@
             this.AccountsList_Grid.BorderStyle = System.Windows.Forms.BorderStyle.None;
             this.AccountsList_Grid.CellBorderStyle = System.Windows.Forms.DataGridViewCellBorderStyle.None;
             this.AccountsList_Grid.ColumnHeadersBorderStyle = System.Windows.Forms.DataGridViewHeaderBorderStyle.None;
-            dataGridViewCellStyle4.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
-            dataGridViewCellStyle4.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(174)))), ((int)(((byte)(219)))));
-            dataGridViewCellStyle4.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
-            dataGridViewCellStyle4.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
-            dataGridViewCellStyle4.SelectionBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(198)))), ((int)(((byte)(247)))));
-            dataGridViewCellStyle4.SelectionForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
-            dataGridViewCellStyle4.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
-            this.AccountsList_Grid.ColumnHeadersDefaultCellStyle = dataGridViewCellStyle4;
+            dataGridViewCellStyle1.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
+            dataGridViewCellStyle1.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(174)))), ((int)(((byte)(219)))));
+            dataGridViewCellStyle1.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
+            dataGridViewCellStyle1.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
+            dataGridViewCellStyle1.SelectionBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(198)))), ((int)(((byte)(247)))));
+            dataGridViewCellStyle1.SelectionForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
+            dataGridViewCellStyle1.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
+            this.AccountsList_Grid.ColumnHeadersDefaultCellStyle = dataGridViewCellStyle1;
             this.AccountsList_Grid.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
             this.AccountsList_Grid.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] {
             this.Headerusername,
             this.HSteamid});
             this.AccountsList_Grid.ContextMenuStrip = this.contextmenu_gridAccs;
-            dataGridViewCellStyle5.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
-            dataGridViewCellStyle5.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
-            dataGridViewCellStyle5.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
-            dataGridViewCellStyle5.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(109)))), ((int)(((byte)(109)))), ((int)(((byte)(109)))));
-            dataGridViewCellStyle5.SelectionBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(198)))), ((int)(((byte)(247)))));
-            dataGridViewCellStyle5.SelectionForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
-            dataGridViewCellStyle5.WrapMode = System.Windows.Forms.DataGridViewTriState.False;
-            this.AccountsList_Grid.DefaultCellStyle = dataGridViewCellStyle5;
+            dataGridViewCellStyle2.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
+            dataGridViewCellStyle2.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
+            dataGridViewCellStyle2.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
+            dataGridViewCellStyle2.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(109)))), ((int)(((byte)(109)))), ((int)(((byte)(109)))));
+            dataGridViewCellStyle2.SelectionBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(198)))), ((int)(((byte)(247)))));
+            dataGridViewCellStyle2.SelectionForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
+            dataGridViewCellStyle2.WrapMode = System.Windows.Forms.DataGridViewTriState.False;
+            this.AccountsList_Grid.DefaultCellStyle = dataGridViewCellStyle2;
             this.AccountsList_Grid.EnableHeadersVisualStyles = false;
             this.AccountsList_Grid.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
             this.AccountsList_Grid.GridColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
@@ -282,14 +262,14 @@
             this.AccountsList_Grid.Name = "AccountsList_Grid";
             this.AccountsList_Grid.ReadOnly = true;
             this.AccountsList_Grid.RowHeadersBorderStyle = System.Windows.Forms.DataGridViewHeaderBorderStyle.None;
-            dataGridViewCellStyle6.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
-            dataGridViewCellStyle6.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(174)))), ((int)(((byte)(219)))));
-            dataGridViewCellStyle6.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
-            dataGridViewCellStyle6.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
-            dataGridViewCellStyle6.SelectionBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(198)))), ((int)(((byte)(247)))));
-            dataGridViewCellStyle6.SelectionForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
-            dataGridViewCellStyle6.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
-            this.AccountsList_Grid.RowHeadersDefaultCellStyle = dataGridViewCellStyle6;
+            dataGridViewCellStyle3.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
+            dataGridViewCellStyle3.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(174)))), ((int)(((byte)(219)))));
+            dataGridViewCellStyle3.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
+            dataGridViewCellStyle3.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
+            dataGridViewCellStyle3.SelectionBackColor = System.Drawing.Color.FromArgb(((int)(((byte)(0)))), ((int)(((byte)(198)))), ((int)(((byte)(247)))));
+            dataGridViewCellStyle3.SelectionForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
+            dataGridViewCellStyle3.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
+            this.AccountsList_Grid.RowHeadersDefaultCellStyle = dataGridViewCellStyle3;
             this.AccountsList_Grid.RowHeadersWidthSizeMode = System.Windows.Forms.DataGridViewRowHeadersWidthSizeMode.DisableResizing;
             this.AccountsList_Grid.ScrollBars = System.Windows.Forms.ScrollBars.None;
             this.AccountsList_Grid.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
@@ -621,6 +601,7 @@
             // 
             // metroTab_History
             // 
+            this.metroTab_History.Controls.Add(this.btn_openChatsView);
             this.metroTab_History.Controls.Add(this.scrollbar_history);
             this.metroTab_History.Controls.Add(this.richtxtbox_HistoryLogs);
             this.metroTab_History.Controls.Add(this.metroLabel2);
@@ -639,6 +620,23 @@
             this.metroTab_History.VerticalScrollbarHighlightOnWheel = false;
             this.metroTab_History.VerticalScrollbarSize = 10;
             // 
+            // btn_openChatsView
+            // 
+            this.btn_openChatsView.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(34)))), ((int)(((byte)(34)))), ((int)(((byte)(34)))));
+            this.btn_openChatsView.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(204)))), ((int)(((byte)(204)))), ((int)(((byte)(204)))));
+            this.btn_openChatsView.Location = new System.Drawing.Point(305, 375);
+            this.btn_openChatsView.Name = "btn_openChatsView";
+            this.btn_openChatsView.Size = new System.Drawing.Size(80, 45);
+            this.btn_openChatsView.TabIndex = 29;
+            this.btn_openChatsView.TabStop = false;
+            this.btn_openChatsView.Text = "ChatView";
+            this.btn_openChatsView.Theme = MetroFramework.MetroThemeStyle.Dark;
+            this.btn_openChatsView.UseCustomBackColor = true;
+            this.btn_openChatsView.UseCustomForeColor = true;
+            this.btn_openChatsView.UseSelectable = true;
+            this.btn_openChatsView.UseStyleColors = true;
+            this.btn_openChatsView.Click += new System.EventHandler(this.btn_openChatsView_Click);
+            // 
             // scrollbar_history
             // 
             this.scrollbar_history.LargeChange = 10;
@@ -649,7 +647,7 @@
             this.scrollbar_history.Name = "scrollbar_history";
             this.scrollbar_history.Orientation = MetroFramework.Controls.MetroScrollOrientation.Vertical;
             this.scrollbar_history.ScrollbarSize = 15;
-            this.scrollbar_history.Size = new System.Drawing.Size(15, 389);
+            this.scrollbar_history.Size = new System.Drawing.Size(15, 341);
             this.scrollbar_history.Style = MetroFramework.MetroColorStyle.Purple;
             this.scrollbar_history.TabIndex = 55;
             this.scrollbar_history.Theme = MetroFramework.MetroThemeStyle.Dark;
@@ -661,13 +659,13 @@
             // 
             this.richtxtbox_HistoryLogs.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(17)))), ((int)(((byte)(17)))), ((int)(((byte)(17)))));
             this.richtxtbox_HistoryLogs.BorderStyle = System.Windows.Forms.BorderStyle.None;
-            this.richtxtbox_HistoryLogs.Font = new System.Drawing.Font("Segoe UI", 8.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.richtxtbox_HistoryLogs.Font = new System.Drawing.Font("Segoe UI Emoji", 8.25F);
             this.richtxtbox_HistoryLogs.ForeColor = System.Drawing.Color.White;
             this.richtxtbox_HistoryLogs.Location = new System.Drawing.Point(16, 25);
             this.richtxtbox_HistoryLogs.Name = "richtxtbox_HistoryLogs";
             this.richtxtbox_HistoryLogs.ReadOnly = true;
             this.richtxtbox_HistoryLogs.ScrollBars = System.Windows.Forms.RichTextBoxScrollBars.None;
-            this.richtxtbox_HistoryLogs.Size = new System.Drawing.Size(371, 389);
+            this.richtxtbox_HistoryLogs.Size = new System.Drawing.Size(371, 341);
             this.richtxtbox_HistoryLogs.TabIndex = 19;
             this.richtxtbox_HistoryLogs.Text = "";
             this.richtxtbox_HistoryLogs.LinkClicked += new System.Windows.Forms.LinkClickedEventHandler(this.richtxtbox_HistoryLogs_LinkClicked);
@@ -690,9 +688,9 @@
             // 
             // 
             this.txtbox_HistoryLogs.CustomButton.Image = null;
-            this.txtbox_HistoryLogs.CustomButton.Location = new System.Drawing.Point(-15, 1);
+            this.txtbox_HistoryLogs.CustomButton.Location = new System.Drawing.Point(31, 1);
             this.txtbox_HistoryLogs.CustomButton.Name = "";
-            this.txtbox_HistoryLogs.CustomButton.Size = new System.Drawing.Size(389, 389);
+            this.txtbox_HistoryLogs.CustomButton.Size = new System.Drawing.Size(343, 343);
             this.txtbox_HistoryLogs.CustomButton.Style = MetroFramework.MetroColorStyle.Blue;
             this.txtbox_HistoryLogs.CustomButton.TabIndex = 1;
             this.txtbox_HistoryLogs.CustomButton.Theme = MetroFramework.MetroThemeStyle.Light;
@@ -712,7 +710,7 @@
             this.txtbox_HistoryLogs.SelectionLength = 0;
             this.txtbox_HistoryLogs.SelectionStart = 0;
             this.txtbox_HistoryLogs.ShortcutsEnabled = true;
-            this.txtbox_HistoryLogs.Size = new System.Drawing.Size(375, 391);
+            this.txtbox_HistoryLogs.Size = new System.Drawing.Size(375, 345);
             this.txtbox_HistoryLogs.TabIndex = 2;
             this.txtbox_HistoryLogs.Theme = MetroFramework.MetroThemeStyle.Dark;
             this.txtbox_HistoryLogs.UseCustomForeColor = true;
@@ -725,7 +723,7 @@
             // metrolink_historySettings
             // 
             this.metrolink_historySettings.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.metrolink_historySettings.Location = new System.Drawing.Point(331, 413);
+            this.metrolink_historySettings.Location = new System.Drawing.Point(15, 375);
             this.metrolink_historySettings.Name = "metrolink_historySettings";
             this.metrolink_historySettings.Size = new System.Drawing.Size(67, 19);
             this.metrolink_historySettings.TabIndex = 85;
@@ -1262,24 +1260,14 @@
             // lbl_recording
             // 
             this.lbl_recording.AutoSize = true;
-            this.lbl_recording.Location = new System.Drawing.Point(28, 539);
+            this.lbl_recording.Location = new System.Drawing.Point(28, 540);
             this.lbl_recording.Name = "lbl_recording";
             this.lbl_recording.Size = new System.Drawing.Size(78, 19);
             this.lbl_recording.TabIndex = 54;
             this.lbl_recording.Text = "Recording...";
             this.lbl_recording.Theme = MetroFramework.MetroThemeStyle.Dark;
+            this.lbl_recording.UseStyleColors = true;
             this.lbl_recording.Visible = false;
-            // 
-            // Trolha
-            // 
-            this.Trolha.Enabled = true;
-            this.Trolha.Interval = 1000;
-            // 
-            // TrolhaHistory
-            // 
-            this.TrolhaHistory.Enabled = true;
-            this.TrolhaHistory.Interval = 1;
-            this.TrolhaHistory.Tick += new System.EventHandler(this.TrolhaHistory_Tick);
             // 
             // Main
             // 
@@ -1309,7 +1297,7 @@
             this.Theme = MetroFramework.MetroThemeStyle.Dark;
             this.TransparencyKey = System.Drawing.Color.CornflowerBlue;
             this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(this.Main_FormClosed);
-            this.Load += new System.EventHandler(this.Form1_Load);
+            this.Load += new System.EventHandler(this.Main_Load);
             this.Shown += new System.EventHandler(this.Main_Shown);
             this.Resize += new System.EventHandler(this.Main_Resize);
             this.ChatLoggerTabControl.ResumeLayout(false);
@@ -1389,8 +1377,6 @@
         private MetroFramework.Controls.MetroTextBox metroTextBox7;
         private MetroFramework.Controls.MetroTabPage metroTab_History;
         private MetroFramework.Controls.MetroTextBox txtbox_HistoryLogs;
-        public System.Windows.Forms.Timer Trolha;
-        public System.Windows.Forms.Timer TrolhaHistory;
         private MetroFramework.Controls.MetroLabel metroLabel2;
         private System.Windows.Forms.RichTextBox richtxtbox_HistoryLogs;
         private MetroFramework.Controls.MetroComboBox combox_historysettings;

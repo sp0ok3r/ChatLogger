@@ -21,6 +21,7 @@ namespace ChatLogger
         public AddAcc()
         {
             InitializeComponent(); this.Activate();
+            txtBox_AccPW.PromptText = "Password (optional)";
             this.components.SetStyle(this);
             this.FormBorderStyle = FormBorderStyle.None;
             Region = System.Drawing.Region.FromHrgn(Gdi32.CreateRoundRectRgn(0, 0, Width, Height, 5, 5));
@@ -37,48 +38,45 @@ namespace ChatLogger
 
         public void AddAccJson(string user, string password)
         {
+            user = (user ?? "").Trim();
+            if (user.Length == 0)
+            {
+                InfoForm.InfoHelper.CustomMessageBox.Show("Alert", "Please enter a username.");
+                return;
+            }
+
             try
             {
-                var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
-                foreach (var a in list.Accounts)
+                var list = AccountStore.Load();
+                if (list.Accounts.Any(a => string.Equals(a.username, user, StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (a.username == user)
-                    {
-                        InfoForm.InfoHelper.CustomMessageBox.Show("Alert", "Duplicate username found!");
-                        return;
-                    }
+                    InfoForm.InfoHelper.CustomMessageBox.Show("Alert", "Duplicate username found!");
+                    return;
                 }
-
-                ulong UserSteamID = 0;
 
                 list.Accounts.Add(new UserAccounts
                 {
                     LoginState = 1,
                     username = user,
-                    password = password,
+                    password = password ?? "", // can stay empty: the password is asked when logging in
                     LoginKey = "0",
-                    SteamID = UserSteamID
+                    SteamID = 0
                 });
 
-                var convertedJson = JsonConvert.SerializeObject(list, new JsonSerializerSettings
-                {
-                    DefaultValueHandling = DefaultValueHandling.Populate,
-                    Formatting = Formatting.Indented
-                });
-
-                File.WriteAllText(Program.AccountsJsonFile, convertedJson);
+                AccountStore.Save(list);
                 Close();
             }
-            catch
+            catch (Exception ex)
             {
-                // log error
+                AppLog.Error(ex, "Could not add the account");
+                InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Could not add the account: " + ex.Message);
             }
         }
 
         #region link2json
         private void metroLink_AccountsJSONPath_Click(object sender, EventArgs e)
         {
-            Process.Start(Program.AccountsJsonFile);
+            Extensions.OpenInEditor(Program.AccountsJsonFile);
         }
         #endregion
 

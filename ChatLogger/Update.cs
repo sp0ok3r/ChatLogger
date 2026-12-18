@@ -27,7 +27,7 @@ namespace ChatLogger
             this.components.SetStyle(this);
             this.FormBorderStyle = FormBorderStyle.None;
             Region = System.Drawing.Region.FromHrgn(Gdi32.CreateRoundRectRgn(0, 0, Width, Height, 5, 5));
-
+            
             IntPtr ptr = Gdi32.CreateRoundRectRgn(1, 1, btn_installupdate.Width, btn_installupdate.Height, 5, 5);
             btn_installupdate.Region = Region.FromHrgn(ptr);
             Gdi32.DeleteObject(ptr);

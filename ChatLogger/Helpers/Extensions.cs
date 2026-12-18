@@ -17,8 +17,11 @@ namespace ChatLogger.Helpers
 
         public static string ResolveGroupName(ulong groupid)// fast way, without api key
         {
-            var RespGroupName = new WebClient().DownloadString("https://steamcommunity.com/gid/" + groupid + "/memberslistxml/?xml=1"); // 6521iq
-            return Between(RespGroupName, "<groupName><![CDATA[", "]]></groupName>");
+            using (var client = new TimeoutWebClient())
+            {
+                string response = client.DownloadString("https://steamcommunity.com/gid/" + groupid + "/memberslistxml/?xml=1");
+                return Between(response, "<groupName><![CDATA[", "]]></groupName>");
+            }
         }
 
 
@@ -88,31 +91,56 @@ namespace ChatLogger.Helpers
 
         public static string ResolveVanityURL(string ProfileURL)// fast way, without api key
         {
-            var RespSteamProfile = new WebClient().DownloadString(ProfileURL + "?xml=1"); // 6520iq
-            return Between(RespSteamProfile, "<steamID64>", "</steamID64>");
+            using (var client = new TimeoutWebClient())
+            {
+                string response = client.DownloadString(ProfileURL + "?xml=1");
+                return Between(response, "<steamID64>", "</steamID64>");
+            }
         }
         public static string ResolveAvatar(string steamid64)// fast way, without api key
         {
             try
             {
-                var RespSteamProfile = new WebClient().DownloadString("https://steamcommunity.com/profiles/" + AllToSteamId64(steamid64) + "?xml=1"); // 6521iq
-                return Between(RespSteamProfile, "<avatarFull><![CDATA[", "]]></avatarFull>");
+                using (var client = new TimeoutWebClient())
+                {
+                    string response = client.DownloadString("https://steamcommunity.com/profiles/" + AllToSteamId64(steamid64) + "?xml=1");
+                    return Between(response, "<avatarFull><![CDATA[", "]]></avatarFull>");
+                }
             }
-            catch
+            catch (Exception)
             {
                 return "error avatar";
+            }
+        }
+
+        // WebClient that gives up after 10 seconds instead of waiting forever
+        private class TimeoutWebClient : WebClient
+        {
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                var request = base.GetWebRequest(address);
+                if (request != null) request.Timeout = 10000;
+                return request;
+            }
+        }
+
+        // Opens a file in the default editor; falls back to Notepad when .json has no program assigned
+        public static void OpenInEditor(string path)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(path);
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                System.Diagnostics.Process.Start("notepad.exe", "\"" + path + "\"");
             }
         }
         #endregion
         private static MetroColorStyle FormStyle;
         public static void SetStyle(this IContainer container, MetroForm ownerForm)
         {
-            if (!File.Exists(Program.SettingsJsonFile))
-            {
-                File.WriteAllText(Program.SettingsJsonFile, "{}");
-            }
-
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
             FormStyle = (MetroFramework.MetroColorStyle)Convert.ToUInt32(Settingslist.startupColor);
 
             if (container == null)

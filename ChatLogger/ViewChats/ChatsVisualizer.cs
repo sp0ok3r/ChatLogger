@@ -19,7 +19,7 @@ using Newtonsoft.Json;
 namespace ChatLogger.ViewChats
 {
     // Reads the log files written by ChatLogWriter and shows them as a chat:
-    // friends on the left, the selected conversation with the friend's picture on the right.
+    // friends on the left, the selected conversation (with the friend's picture) on the right.
     public partial class ChatsVisualizer : MetroForm
     {
         private class ChatEntry
@@ -54,9 +54,9 @@ namespace ChatLogger.ViewChats
         private static readonly Color Blue = Color.FromArgb(93, 178, 255);
         private static readonly Color Green = Color.FromArgb(129, 185, 0);
 
-        private readonly Font fontName = new Font("Segoe UI", 10f, FontStyle.Bold);
-        private readonly Font fontSmall = new Font("Segoe UI", 8.5f);
-        private readonly Font fontTitle = new Font("Segoe UI", 15f, FontStyle.Bold);
+        private readonly Font fontName = new Font("Segoe UI Emoji", 10f, FontStyle.Bold);
+        private readonly Font fontSmall = new Font("Segoe UI Emoji", 8.5f);
+        private readonly Font fontTitle = new Font("Segoe UI Emoji", 15f, FontStyle.Bold);
 
         private readonly HashSet<ulong> loadingAvatars = new HashSet<ulong>();
         private readonly List<string> accountDirs = new List<string>();
@@ -251,7 +251,7 @@ namespace ChatLogger.ViewChats
         {
             try
             {
-                var settings = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+                var settings = SettingsStore.Load();
                 if (!string.IsNullOrWhiteSpace(settings.PathLogs)) return settings.PathLogs;
             }
             catch (Exception ex)
@@ -547,7 +547,7 @@ namespace ChatLogger.ViewChats
             string separator = null;
             try
             {
-                separator = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile)).Separator;
+                separator = SettingsStore.Load().Separator;
             }
             catch (Exception) { }
 
@@ -677,7 +677,7 @@ namespace ChatLogger.ViewChats
             string key = size + "/" + (int)style;
             if (!fontCache.TryGetValue(key, out Font f))
             {
-                f = new Font("Segoe UI", size, style);
+                f = new Font("Segoe UI Emoji", size, style);
                 fontCache[key] = f;
             }
             return f;

@@ -39,7 +39,7 @@ namespace ChatLogger
         private ulong selectedSteamID = 0;
         public void EditSelected(string user)
         {
-            var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
+            var list = AccountStore.Load();
             foreach (var a in list.Accounts)
             {
                 if (a.username == user)
@@ -51,7 +51,7 @@ namespace ChatLogger
                 }
             }
 
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
+            var Settingslist = SettingsStore.Load();
 
             if (Settingslist.startupAcc == selectedSteamID && Settingslist.startupAcc.ToString().Length > 0)
             {
@@ -71,44 +71,53 @@ namespace ChatLogger
 
         private void BTN_SUBMIT_Click(object sender, EventArgs e)
         {
-            var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
-            foreach (var a in list.Accounts)
+            AccountStore.Update(list =>
             {
-                if (a.username == txtBox_user.Text)
+                foreach (var a in list.Accounts)
                 {
-                    a.LoginState = combox_defaultState.SelectedIndex;
-                    a.password = txtBox_pw.Text;
+                    if (a.username == txtBox_user.Text)
+                    {
+                        a.LoginState = combox_defaultState.SelectedIndex;
+                        a.password = txtBox_pw.Text;
+                    }
                 }
-            }
-            File.WriteAllText(Program.AccountsJsonFile, JsonConvert.SerializeObject(list, Formatting.Indented));
+            });
 
-            var Settingslist = JsonConvert.DeserializeObject<ChatLoggerSettings>(File.ReadAllText(Program.SettingsJsonFile));
-
-            if (!toggle_autoLogin.Checked)
+            SettingsStore.Update(settings =>
             {
-                Settingslist.startupAcc = 0;
-            }
-            else
-            {
-                Settingslist.startupAcc = selectedSteamID;
-            }
+                settings.startupAcc = toggle_autoLogin.Checked ? selectedSteamID : 0;
+            });
 
-            File.WriteAllText(Program.SettingsJsonFile, JsonConvert.SerializeObject(Settingslist, Formatting.Indented));
             Close();
         }
 
         private void MetroLink_AccountsJSONPath_Click(object sender, EventArgs e)
         {
-            Process.Start(Program.AccountsJsonFile);
+            Extensions.OpenInEditor(Program.AccountsJsonFile);
         }
 
         private void btn_delete_Click(object sender, EventArgs e)
         {
-            var list = JsonConvert.DeserializeObject<RootObject>(File.ReadAllText(Program.AccountsJsonFile));
+            string user = Main.SelectedUser;
+            ulong deletedSteamID = 0;
 
-            list.Accounts.RemoveAll(x => x.username == Main.SelectedUser);
+            AccountStore.Update(list =>
+            {
+                var account = list.Accounts.Find(x => x.username == user);
+                if (account != null) deletedSteamID = account.SteamID;
+                list.Accounts.RemoveAll(x => x.username == user);
+            });
 
-            File.WriteAllText(Program.AccountsJsonFile, JsonConvert.SerializeObject(list, Formatting.Indented));
+            // Don't leave the saved login behind, and don't auto-login to an account that no longer exists
+            if (TokenStore.Exists(user)) TokenStore.Delete(user);
+            if (deletedSteamID != 0)
+            {
+                SettingsStore.Update(settings =>
+                {
+                    if (settings.startupAcc == deletedSteamID) settings.startupAcc = 0;
+                });
+            }
+
             Close();
         }
     }
