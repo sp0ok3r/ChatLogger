@@ -162,9 +162,9 @@
             // 
             this.btn_openChatsView.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(34)))), ((int)(((byte)(34)))), ((int)(((byte)(34)))));
             this.btn_openChatsView.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(204)))), ((int)(((byte)(204)))), ((int)(((byte)(204)))));
-            this.btn_openChatsView.Location = new System.Drawing.Point(211, 376);
+            this.btn_openChatsView.Location = new System.Drawing.Point(220, 376);
             this.btn_openChatsView.Name = "btn_openChatsView";
-            this.btn_openChatsView.Size = new System.Drawing.Size(85, 42);
+            this.btn_openChatsView.Size = new System.Drawing.Size(76, 42);
             this.btn_openChatsView.TabIndex = 29;
             this.btn_openChatsView.TabStop = false;
             this.btn_openChatsView.Text = "ChatView";

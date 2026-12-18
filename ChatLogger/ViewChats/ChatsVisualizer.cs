@@ -19,7 +19,7 @@ using Newtonsoft.Json;
 namespace ChatLogger.ViewChats
 {
     // Reads the log files written by ChatLogWriter and shows them as a chat:
-    // friends on the left, the selected conversation (with the friend's picture) on the right.
+    // friends on the left, the selected conversation with the friend's picture on the right.
     public partial class ChatsVisualizer : MetroForm
     {
         private class ChatEntry
