@@ -1260,13 +1260,13 @@
             // lbl_recording
             // 
             this.lbl_recording.AutoSize = true;
-            this.lbl_recording.Location = new System.Drawing.Point(28, 540);
+            this.lbl_recording.Location = new System.Drawing.Point(28, 538);
             this.lbl_recording.Name = "lbl_recording";
             this.lbl_recording.Size = new System.Drawing.Size(78, 19);
             this.lbl_recording.TabIndex = 54;
             this.lbl_recording.Text = "Recording...";
             this.lbl_recording.Theme = MetroFramework.MetroThemeStyle.Dark;
-            this.lbl_recording.UseStyleColors = true;
+            this.lbl_recording.UseCustomBackColor = true;
             this.lbl_recording.Visible = false;
             // 
             // Main

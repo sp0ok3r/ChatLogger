@@ -114,24 +114,53 @@ namespace ChatLogger
         private bool loadingImages;
         private ulong avatarLoadedFor;
 
+        private static readonly HttpClient ImageHttp = new HttpClient();
+
+        // Loads the avatar and flag of the account that is logged in now.
+        // If it fails (Steam hasn't sent our avatar yet, no internet...), avatarLoadedFor is reset
+        // so the next refresh tries again.
         private async Task LoadProfileImages()
         {
             if (loadingImages) return;
             loadingImages = true;
             try
             {
-                ulong id = HandleLogin.CurrentSteamID;
-                picBox_SteamAvatar.ImageLocation = await Task.Run(() => HandleLogin.GetAvatarLink(id));
-
-                using (var client = new HttpClient())
+                while (true)
                 {
-                    byte[] data = await client.GetByteArrayAsync("https://flagcdn.com/w20/" + HandleLogin.UserCountry.ToLower() + ".png");
-                    btnLabel_PersonaAndFlag.Image = Image.FromStream(new MemoryStream(data));
+                    ulong id = HandleLogin.CurrentSteamID;
+                    if (id == 0) break;
+
+                    try
+                    {
+                        string url = await Task.Run(() => HandleLogin.GetAvatarLink(id));
+                        if (string.IsNullOrEmpty(url) || !url.StartsWith("http")) throw new InvalidOperationException("no avatar link yet");
+
+                        byte[] data = await ImageHttp.GetByteArrayAsync(url);
+                        using (var ms = new MemoryStream(data))
+                        {
+                            Image avatar = new Bitmap(Image.FromStream(ms));
+                            if (id == HandleLogin.CurrentSteamID) picBox_SteamAvatar.Image = avatar;
+                        }
+
+                        string country = HandleLogin.UserCountry;
+                        if (!string.IsNullOrEmpty(country))
+                        {
+                            byte[] flag = await ImageHttp.GetByteArrayAsync("https://flagcdn.com/w20/" + country.ToLower() + ".png");
+                            using (var ms = new MemoryStream(flag))
+                            {
+                                Image flagImage = new Bitmap(Image.FromStream(ms));
+                                if (id == HandleLogin.CurrentSteamID) btnLabel_PersonaAndFlag.Image = flagImage;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLog.Warn("Could not load profile images (will retry): " + ex.Message);
+                        if (id == HandleLogin.CurrentSteamID) avatarLoadedFor = 0; // retry on the next refresh
+                    }
+
+                    if (id == HandleLogin.CurrentSteamID) break; // otherwise the account changed meanwhile: load again
                 }
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("Could not load profile images: " + ex.Message);
             }
             finally
             {
@@ -644,7 +673,8 @@ namespace ChatLogger
 
         public void btn_logout_Click(object sender, EventArgs e)
         {
-            if (HandleLogin.IsLoggedIn == true)
+            // Also works while it is reconnecting: that cancels the reconnecting
+            if (HandleLogin.IsLoggedIn || HandleLogin.IsReconnecting || HandleLogin.IsConnecting)
             {
                 handleLogin.Logout();
 

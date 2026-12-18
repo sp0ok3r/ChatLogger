@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyDescription("Simple Steam Chat Logger")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("spO_okER Toolz")]
-[assembly: AssemblyProduct("ChatLogger")]
+[assembly: AssemblyProduct("ChatLogger by spO_okER")]
 [assembly: AssemblyCopyright("Copyright ©  2026")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]

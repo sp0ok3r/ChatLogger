@@ -28,7 +28,7 @@ namespace ChatLogger
         public static string UserPersonaName, UserCountry, CurrentUsername, steamID;
         public static ulong CurrentSteamID;
         public static bool IsLoggedIn { get; private set; }
-        public static bool IsReconnecting => reconnecting;
+        public static bool IsReconnecting => reconnecting && wantOnline;
 
         // True while a login is being set up or waiting for Steam's answer (the UI keeps the login button disabled)
         public static bool IsConnecting => loginRunning == 1 || awaitingLogon;
@@ -42,6 +42,8 @@ namespace ChatLogger
         private static string loginUser;
         private static volatile bool reconnecting;
         private static int loginRunning;
+        private static byte[] ownAvatarHash;
+        private CancellationTokenSource reconnectCts;
         private static volatile bool awaitingLogon;
 
         private readonly SteamClient steamClient;
@@ -51,7 +53,7 @@ namespace ChatLogger
         private readonly ChatRecorder recorder;
 
         private TaskCompletionSource<bool> connectionCompletionSource;
-        private volatile bool wantOnline;
+        private static volatile bool wantOnline;
         private volatile EResult lastLogonResult;
         private string lastAccountName;
         private uint lastLoginId;
@@ -82,6 +84,7 @@ namespace ChatLogger
             manager.Subscribe<SteamUser.LoggedOnCallback>(OnLoggedOn);
             manager.Subscribe<SteamUser.LoggedOffCallback>(OnLoggedOff);
             manager.Subscribe<SteamUser.AccountInfoCallback>(OnAccountInfo);
+            manager.Subscribe<SteamFriends.PersonaStateCallback>(OnPersonaState);
 
             manager.Subscribe<SteamFriends.FriendMsgCallback>(recorder.OnFriendMsg);
             manager.Subscribe<SteamFriends.FriendMsgEchoCallback>(recorder.OnFriendEchoMsg);
@@ -110,7 +113,7 @@ namespace ChatLogger
         // password can be null when a saved login (token) exists
         public async Task StartLogin(string username, string password)
         {
-            if (reconnecting) return; // already trying to get back online
+            if (reconnecting && wantOnline) return; // already trying to get back online
             if (Interlocked.Exchange(ref loginRunning, 1) == 1) return; // a login is already running
 
             try
@@ -126,12 +129,23 @@ namespace ChatLogger
 
         private async Task StartLoginCore(string username, string password)
         {
+            if (IsLoggedIn) return;
+
             loginUser = username;
             CurrentUsername = username;
+            ownAvatarHash = null;
 
             try
             {
-                bool connected = steamClient.IsConnected;
+                // After a logout the old connection can be half-closed: always start from a fresh one
+                if (steamClient.IsConnected)
+                {
+                    AppLog.Info("Closing the old connection before logging in");
+                    steamClient.Disconnect();
+                    for (int i = 0; i < 30 && steamClient.IsConnected; i++) await Task.Delay(100);
+                }
+
+                bool connected = false;
 
                 for (int attempt = 1; !connected && attempt <= 5; attempt++)
                 {
@@ -222,11 +236,32 @@ namespace ChatLogger
 
         public void Logout()
         {
-            wantOnline = false;
-            loginUser = null;
+            AppLog.Info("Logging out");
+            wantOnline = false; // from now on a disconnect is expected: don't reconnect
+
+            var cts = reconnectCts;
+            if (cts != null) cts.Cancel();
+
+            awaitingLogon = false;
             IsLoggedIn = false;
+            loginUser = null;
             CurrentUsername = null;
-            steamUser.LogOff();
+            CurrentSteamID = 0;
+            steamID = null;
+            UserPersonaName = null;
+            UserCountry = null;
+            ownAvatarHash = null;
+
+            try
+            {
+                steamUser.LogOff();
+                steamClient.Disconnect(); // close the connection right now, so the next login starts clean
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(ex, "LogOff failed");
+            }
+
             RaiseStateChanged();
         }
 
@@ -247,17 +282,32 @@ namespace ChatLogger
 
         private void OnDisconnected(SteamClient.DisconnectedCallback callback)
         {
-            AppLog.Info("Disconnected from Steam (user initiated: {0})", callback.UserInitiated);
+            // This callback can belong to an OLD connection (for example the one closed by a logout)
+            // that is only now being processed while a new connection is already up. The new one wins.
+            if (steamClient.IsConnected)
+            {
+                AppLog.Info("Ignoring the disconnect of an old connection");
+                return;
+            }
+
+            AppLog.Info("Disconnected from Steam (user initiated: {0}, should be online: {1})", callback.UserInitiated, wantOnline);
             IsLoggedIn = false;
             awaitingLogon = false;
 
-            var source = connectionCompletionSource;
-            if (source != null) source.TrySetResult(false);
+            // Only a real failure to connect ends the wait. Disconnects that we caused ourselves
+            // (closing the old connection before a new login) must not make the new attempt fail.
+            if (!callback.UserInitiated)
+            {
+                var source = connectionCompletionSource;
+                if (source != null) source.TrySetResult(false);
+            }
 
             if (wantOnline && !reconnecting)
             {
                 reconnecting = true;
-                Task.Run(ReconnectLoop);
+                reconnectCts = new CancellationTokenSource();
+                var token = reconnectCts.Token;
+                Task.Run(() => ReconnectLoop(token));
             }
             RaiseStateChanged();
         }
@@ -318,6 +368,7 @@ namespace ChatLogger
         private void OnLoggedOff(SteamUser.LoggedOffCallback callback)
         {
             AppLog.Info("Logged off from Steam: " + callback.Result);
+            bool busy = awaitingLogon || loginRunning == 1;
             awaitingLogon = false;
             if (callback.Result == EResult.LoggedInElsewhere || callback.Result == EResult.LogonSessionReplaced)
             {
@@ -326,6 +377,21 @@ namespace ChatLogger
 
             var source = connectionCompletionSource;
             if (source != null) source.TrySetResult(false);
+
+            if (!wantOnline && !IsLoggedIn && !busy)
+            {
+                steamClient.Disconnect(); // clean end of a logout
+            }
+            RaiseStateChanged();
+        }
+
+        // Steam sends our own persona (name and avatar) a moment after the logon
+        private void OnPersonaState(SteamFriends.PersonaStateCallback callback)
+        {
+            if (!IsLoggedIn || callback.FriendID.ConvertToUInt64() != CurrentSteamID) return;
+
+            ownAvatarHash = callback.AvatarHash;
+            if (!string.IsNullOrEmpty(callback.Name)) UserPersonaName = callback.Name;
             RaiseStateChanged();
         }
 
@@ -338,13 +404,13 @@ namespace ChatLogger
 
         // ---------------- Reconnecting ----------------
 
-        private async Task ReconnectLoop()
+        private async Task ReconnectLoop(CancellationToken token)
         {
             RaiseStateChanged();
             int delaySeconds = 5;
             try
             {
-                while (wantOnline)
+                while (wantOnline && !token.IsCancellationRequested)
                 {
                     if (lastLogonResult == EResult.RateLimitExceeded || lastLogonResult == EResult.AccountLoginDeniedThrottle)
                     {
@@ -352,7 +418,7 @@ namespace ChatLogger
                     }
 
                     AppLog.Info("Reconnecting in {0}s...", delaySeconds);
-                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
+                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds), token);
                     delaySeconds = Math.Min(delaySeconds * 2, 60);
 
                     if (!wantOnline || IsLoggedIn) break;
@@ -376,16 +442,24 @@ namespace ChatLogger
 
                         for (int i = 0; i < 40 && wantOnline && !IsLoggedIn && steamClient.IsConnected; i++)
                         {
-                            await Task.Delay(500);
+                            await Task.Delay(500, token);
                         }
 
                         if (IsLoggedIn) break;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
                         AppLog.Error(ex, "Reconnect attempt failed");
                     }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                AppLog.Info("Reconnecting stopped");
             }
             finally
             {
@@ -437,12 +511,19 @@ namespace ChatLogger
 
         // ---------------- Helpers for the UI ----------------
 
+        private static bool HasData(byte[] hash)
+        {
+            return hash != null && hash.Any(b => b != 0);
+        }
+
         public static string GetAvatarLink(ulong steamid)
         {
             try
             {
-                byte[] hash = steamFriends != null ? steamFriends.GetFriendAvatar(steamid) : null;
-                if (hash != null && hash.Any(b => b != 0))
+                byte[] hash = (steamid == CurrentSteamID && HasData(ownAvatarHash))
+                    ? ownAvatarHash
+                    : (steamFriends != null ? steamFriends.GetFriendAvatar(steamid) : null);
+                if (HasData(hash))
                 {
                     return AvatarBase + BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant() + AvatarSuffix;
                 }
