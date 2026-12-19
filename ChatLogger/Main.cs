@@ -41,7 +41,8 @@ namespace ChatLogger
         public static string SelectedUser = "";
         private static List<SteamLoginUsers> _users;
 
-        HandleLogin handleLogin = new HandleLogin();
+        private HandleLogin handleLogin = new HandleLogin();
+        private bool replacingHandleLogin;
 
 
         private static bool TryParseVersion(string text, out System.Version version)
@@ -244,7 +245,7 @@ namespace ChatLogger
         // Asks for the password when there is no saved login and none was stored
         private async Task LoginAsync(string username, string password)
         {
-            if (string.IsNullOrEmpty(username)) return;
+            if (string.IsNullOrEmpty(username) || replacingHandleLogin) return;
 
             if (!TokenStore.Exists(username) && string.IsNullOrEmpty(password))
             {
@@ -253,6 +254,12 @@ namespace ChatLogger
             }
 
             await handleLogin.StartLogin(username, password);
+        }
+
+        private void SubscribeHandleLogin(HandleLogin login)
+        {
+            login.StateChanged += (s, args) => RunOnUi(() => RefreshState(null, null));
+            login.MessageLogged += (text, sent) => RunOnUi(() => OnMessageLogged(text, sent));
         }
 
         private void Main_Shown(object sender, EventArgs e)
@@ -264,8 +271,7 @@ namespace ChatLogger
             }
 
             // The window updates when HandleLogin raises an event; this slow timer further down is only a safety net.
-            handleLogin.StateChanged += (s, args) => RunOnUi(() => RefreshState(null, null));
-            handleLogin.MessageLogged += (text, sent) => RunOnUi(() => OnMessageLogged(text, sent));
+            SubscribeHandleLogin(handleLogin);
 
             var Settingslist = SettingsStore.Load();
 
@@ -692,16 +698,37 @@ namespace ChatLogger
             ChatLoggerTabControl.SelectedIndex = 3;
         }
 
-        public void btn_logout_Click(object sender, EventArgs e)
+        public async void btn_logout_Click(object sender, EventArgs e)
         {
             // Also works while it is reconnecting: that cancels the reconnecting
-            if (HandleLogin.IsLoggedIn || HandleLogin.IsReconnecting || HandleLogin.IsConnecting)
+            if ((HandleLogin.IsLoggedIn || HandleLogin.IsReconnecting || HandleLogin.IsConnecting)
+                && !replacingHandleLogin)
             {
-                handleLogin.Logout();
+                replacingHandleLogin = true;
+                btn_login2selected.Enabled = false;
 
                 richtxtbox_HistoryLogs.Clear();
                 richtxtbox_HistoryLogs.Text = "Waiting for loggin...";
                 richtxtbox_HistoryLogs.ForeColor = SystemColors.GrayText;
+
+                try
+                {
+                    await handleLogin.StopAfterLogoutAsync();
+                    if (IsDisposed) return;
+
+                    handleLogin = new HandleLogin();
+                    SubscribeHandleLogin(handleLogin);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Error(ex, "Replacing Steam client after logout");
+                    InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Could not reset the Steam connection: " + ex.Message);
+                }
+                finally
+                {
+                    replacingHandleLogin = false;
+                    if (!IsDisposed) RefreshState(null, null);
+                }
             }
             else
             {

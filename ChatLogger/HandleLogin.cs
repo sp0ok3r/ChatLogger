@@ -46,16 +46,19 @@ namespace ChatLogger
         private static byte[] ownAvatarHash;
         private CancellationTokenSource loginCts;
         private CancellationTokenSource reconnectCts;
+        private readonly CancellationTokenSource callbackManagerCts = new CancellationTokenSource();
         private static volatile bool awaitingLogon;
         private readonly object reconnectLock = new object();
 
         private readonly SteamClient steamClient;
         private readonly CallbackManager manager;
+        private readonly Task callbackManagerTask;
         private readonly SteamUser steamUser;
         private readonly SteamUnifiedMessages steamUnified;
         private readonly ChatRecorder recorder;
 
         private TaskCompletionSource<bool> connectionCompletionSource;
+        private TaskCompletionSource<bool> loginTaskCompletionSource;
         private TaskCompletionSource<bool> logonCompletionSource;
         private TaskCompletionSource<bool> disconnectCompletionSource;
         private TaskCompletionSource<bool> logoutCompletionSource;
@@ -127,7 +130,11 @@ namespace ChatLogger
 
             manager.Subscribe<SteamUnifiedMessages.ServiceMethodNotification>(OnServiceMethod);
 
-            Task.Factory.StartNew(RunCallbackManager, TaskCreationOptions.LongRunning);
+            callbackManagerTask = Task.Factory.StartNew(
+                () => RunCallbackManager(callbackManagerCts.Token),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
         }
 
         private void RaiseStateChanged()
@@ -152,7 +159,9 @@ namespace ChatLogger
             if (Interlocked.Exchange(ref loginRunning, 1) == 1) return; // a login is already running
 
             var cts = new CancellationTokenSource();
+            var completion = NewCompletionSource();
             loginCts = cts;
+            loginTaskCompletionSource = completion;
             try
             {
                 await StartLoginCore(username, password, cts.Token);
@@ -162,6 +171,11 @@ namespace ChatLogger
                 if (ReferenceEquals(loginCts, cts)) loginCts = null;
                 cts.Dispose();
                 Interlocked.Exchange(ref loginRunning, 0);
+                completion.TrySetResult(true);
+                if (ReferenceEquals(loginTaskCompletionSource, completion))
+                {
+                    loginTaskCompletionSource = null;
+                }
                 StartReconnectIfNeeded();
                 RaiseStateChanged(); // lets the window enable the login button again
             }
@@ -403,6 +417,22 @@ namespace ChatLogger
             RaiseStateChanged();
         }
 
+        public async Task StopAfterLogoutAsync()
+        {
+            Logout();
+
+            var login = loginTaskCompletionSource;
+            var logout = logoutCompletionSource;
+            var pendingTasks = new Task[2];
+            pendingTasks[0] = login != null ? login.Task : Task.CompletedTask;
+            pendingTasks[1] = logout != null ? logout.Task : Task.CompletedTask;
+            await Task.WhenAll(pendingTasks);
+
+            callbackManagerCts.Cancel();
+            await callbackManagerTask;
+            callbackManagerCts.Dispose();
+        }
+
         private async Task CompleteLogoutAsync(
             TaskCompletionSource<bool> logout,
             TaskCompletionSource<bool> loggedOff)
@@ -413,8 +443,9 @@ namespace ChatLogger
                 if (completed != loggedOff.Task)
                 {
                     AppLog.Warn("Timed out waiting for Steam logoff confirmation; closing the connection");
-                    await DisconnectClient();
                 }
+
+                await DisconnectClient();
             }
             finally
             {
@@ -789,9 +820,9 @@ namespace ChatLogger
             return await source.Task;
         }
 
-        private void RunCallbackManager()
+        private void RunCallbackManager(CancellationToken cancellationToken)
         {
-            while (true)
+            while (!cancellationToken.IsCancellationRequested)
             {
                 try
                 {
