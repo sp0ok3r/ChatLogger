@@ -32,6 +32,7 @@ namespace ChatLogger
 
         // True while a login is being set up or waiting for Steam's answer (the UI keeps the login button disabled)
         public static bool IsConnecting => loginRunning == 1 || awaitingLogon;
+        public static bool HasOwnAvatar => HasData(ownAvatarHash);
         public static SteamFriends steamFriends { get; private set; }
 
         // The UI can react to these instead of polling.
@@ -43,8 +44,10 @@ namespace ChatLogger
         private static volatile bool reconnecting;
         private static int loginRunning;
         private static byte[] ownAvatarHash;
+        private CancellationTokenSource loginCts;
         private CancellationTokenSource reconnectCts;
         private static volatile bool awaitingLogon;
+        private readonly object reconnectLock = new object();
 
         private readonly SteamClient steamClient;
         private readonly CallbackManager manager;
@@ -53,10 +56,39 @@ namespace ChatLogger
         private readonly ChatRecorder recorder;
 
         private TaskCompletionSource<bool> connectionCompletionSource;
+        private TaskCompletionSource<bool> logonCompletionSource;
+        private TaskCompletionSource<bool> disconnectCompletionSource;
         private static volatile bool wantOnline;
         private volatile EResult lastLogonResult;
         private string lastAccountName;
         private uint lastLoginId;
+
+        private static TaskCompletionSource<bool> NewCompletionSource()
+        {
+            return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private void StopReconnect()
+        {
+            CancellationTokenSource cts;
+            lock (reconnectLock)
+            {
+                cts = reconnectCts;
+                reconnectCts = null;
+                reconnecting = false;
+            }
+
+            if (cts == null) return;
+
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The reconnect loop completed and disposed its source concurrently.
+            }
+        }
 
         public HandleLogin()
         {
@@ -116,43 +148,58 @@ namespace ChatLogger
             if (reconnecting && wantOnline) return; // already trying to get back online
             if (Interlocked.Exchange(ref loginRunning, 1) == 1) return; // a login is already running
 
+            var cts = new CancellationTokenSource();
+            loginCts = cts;
             try
             {
-                await StartLoginCore(username, password);
+                await StartLoginCore(username, password, cts.Token);
             }
             finally
             {
+                if (ReferenceEquals(loginCts, cts)) loginCts = null;
+                cts.Dispose();
                 Interlocked.Exchange(ref loginRunning, 0);
+                StartReconnectIfNeeded();
                 RaiseStateChanged(); // lets the window enable the login button again
             }
         }
 
-        private async Task StartLoginCore(string username, string password)
+        private async Task StartLoginCore(string username, string password, CancellationToken cancellationToken)
         {
             if (IsLoggedIn) return;
 
             loginUser = username;
             CurrentUsername = username;
             ownAvatarHash = null;
+            lastLogonResult = default(EResult);
 
             try
             {
-                // After a logout the old connection can be half-closed: always start from a fresh one
-                if (steamClient.IsConnected)
+                var disconnect = disconnectCompletionSource;
+                if (disconnect != null)
                 {
-                    AppLog.Info("Closing the old connection before logging in");
-                    steamClient.Disconnect();
-                    for (int i = 0; i < 30 && steamClient.IsConnected; i++) await Task.Delay(100);
+                    await disconnect.Task;
+                    if (ReferenceEquals(disconnectCompletionSource, disconnect))
+                    {
+                        disconnectCompletionSource = null;
+                    }
                 }
 
-                bool connected = false;
+                bool connected = steamClient.IsConnected;
 
                 for (int attempt = 1; !connected && attempt <= 5; attempt++)
                 {
-                    connectionCompletionSource = new TaskCompletionSource<bool>();
+                    var connection = NewCompletionSource();
+                    connectionCompletionSource = connection;
                     steamClient.Connect();
-                    connected = await WaitForSteamConnectionAsync(TimeSpan.FromSeconds(10));
+                    connected = await WaitForSteamConnectionAsync(connection, TimeSpan.FromSeconds(10), cancellationToken);
                     AppLog.Info("Connection attempt {0}: {1}", attempt, connected ? "OK" : "failed");
+                    if (!connected && !connection.Task.IsCompleted)
+                    {
+                        AppLog.Warn("Timed out waiting for Steam connection");
+                        await DisconnectClient();
+                        break;
+                    }
                 }
 
                 if (!connected)
@@ -181,6 +228,7 @@ namespace ChatLogger
 
                 if (token == null)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (string.IsNullOrEmpty(password))
                     {
                         InfoForm.InfoHelper.CustomMessageBox.Show("Error", "A password is needed to log in.");
@@ -195,16 +243,20 @@ namespace ChatLogger
                         IsPersistentSession = true,
                     });
 
-                    var pollResponse = await authSession.PollingWaitForResultAsync();
+                    var pollResponse = await authSession.PollingWaitForResultAsync(cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
                     accountName = pollResponse.AccountName;
                     token = pollResponse.RefreshToken;
                     TokenStore.Save(username, token);
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 lastAccountName = accountName;
                 ForgetPassword(username);
 
                 awaitingLogon = true;
+                var logon = NewCompletionSource();
+                logonCompletionSource = logon;
                 steamUser.LogOn(new SteamUser.LogOnDetails
                 {
                     Username = accountName,
@@ -212,6 +264,20 @@ namespace ChatLogger
                     ShouldRememberPassword = true,
                     LoginID = lastLoginId,
                 });
+
+                bool loggedOn = await WaitForLogonAsync(logon, TimeSpan.FromSeconds(30), cancellationToken);
+                if (!loggedOn && !logon.Task.IsCompleted)
+                {
+                    if (ReferenceEquals(logonCompletionSource, logon))
+                    {
+                        logonCompletionSource = null;
+                        awaitingLogon = false;
+                    }
+
+                    AppLog.Warn("Timed out waiting for Steam to finish logging on");
+                    await DisconnectClient();
+                    InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Timed out waiting for Steam to log in.");
+                }
             }
             catch (OperationCanceledException)
             {
@@ -219,6 +285,10 @@ namespace ChatLogger
             }
             catch (Exception ex)
             {
+                var logon = logonCompletionSource;
+                logonCompletionSource = null;
+                awaitingLogon = false;
+                if (logon != null) logon.TrySetResult(false);
                 AppLog.Error(ex, "Login failed");
                 InfoForm.InfoHelper.CustomMessageBox.Show("Error", "Login failed: " + ex.Message);
             }
@@ -234,15 +304,48 @@ namespace ChatLogger
             });
         }
 
+        private Task DisconnectClient()
+        {
+            var pendingDisconnect = disconnectCompletionSource;
+            if (pendingDisconnect != null && !pendingDisconnect.Task.IsCompleted)
+            {
+                return pendingDisconnect.Task;
+            }
+
+            var source = NewCompletionSource();
+            disconnectCompletionSource = source;
+
+            try
+            {
+                if (steamClient.IsConnected)
+                {
+                    steamClient.Disconnect();
+                }
+                else
+                {
+                    source.TrySetResult(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                source.TrySetResult(true);
+                AppLog.Error(ex, "Disconnect failed");
+            }
+
+            return source.Task;
+        }
+
         public void Logout()
         {
             AppLog.Info("Logging out");
             wantOnline = false; // from now on a disconnect is expected: don't reconnect
 
-            var cts = reconnectCts;
-            if (cts != null) cts.Cancel();
+            StopReconnect();
 
             awaitingLogon = false;
+            var logon = logonCompletionSource;
+            logonCompletionSource = null;
+            if (logon != null) logon.TrySetResult(false);
             IsLoggedIn = false;
             loginUser = null;
             CurrentUsername = null;
@@ -251,16 +354,24 @@ namespace ChatLogger
             UserPersonaName = null;
             UserCountry = null;
             ownAvatarHash = null;
+            lastAccountName = null;
+            lastLoginId = 0;
+            lastLogonResult = default(EResult);
 
-            try
+            var login = loginCts;
+            if (login != null)
             {
-                steamUser.LogOff();
-                steamClient.Disconnect(); // close the connection right now, so the next login starts clean
+                try
+                {
+                    login.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The login operation completed concurrently.
+                }
             }
-            catch (Exception ex)
-            {
-                AppLog.Error(ex, "LogOff failed");
-            }
+
+            _ = DisconnectClient();
 
             RaiseStateChanged();
         }
@@ -282,8 +393,17 @@ namespace ChatLogger
 
         private void OnDisconnected(SteamClient.DisconnectedCallback callback)
         {
-            // This callback can belong to an OLD connection (for example the one closed by a logout)
-            // that is only now being processed while a new connection is already up. The new one wins.
+            var disconnect = disconnectCompletionSource;
+            if (disconnect != null)
+            {
+                disconnect.TrySetResult(true);
+                if (ReferenceEquals(disconnectCompletionSource, disconnect))
+                {
+                    disconnectCompletionSource = null;
+                }
+            }
+
+            // A delayed callback from an old socket must not tear down the new session.
             if (steamClient.IsConnected)
             {
                 AppLog.Info("Ignoring the disconnect of an old connection");
@@ -294,26 +414,44 @@ namespace ChatLogger
             IsLoggedIn = false;
             awaitingLogon = false;
 
-            // Only a real failure to connect ends the wait. Disconnects that we caused ourselves
-            // (closing the old connection before a new login) must not make the new attempt fail.
-            if (!callback.UserInitiated)
+            var connection = connectionCompletionSource;
+            if (connection != null) connection.TrySetResult(false);
+
+            var logon = logonCompletionSource;
+            if (logon != null) logon.TrySetResult(false);
+
+            StartReconnectIfNeeded();
+            RaiseStateChanged();
+        }
+
+        private void StartReconnectIfNeeded()
+        {
+            CancellationTokenSource reconnectSource;
+            lock (reconnectLock)
             {
-                var source = connectionCompletionSource;
-                if (source != null) source.TrySetResult(false);
+                if (!wantOnline || IsLoggedIn || steamClient.IsConnected
+                    || Volatile.Read(ref loginRunning) != 0 || reconnectCts != null)
+                {
+                    return;
+                }
+
+                reconnectSource = new CancellationTokenSource();
+                reconnectCts = reconnectSource;
+                reconnecting = true;
             }
 
-            if (wantOnline && !reconnecting)
-            {
-                reconnecting = true;
-                reconnectCts = new CancellationTokenSource();
-                var token = reconnectCts.Token;
-                Task.Run(() => ReconnectLoop(token));
-            }
-            RaiseStateChanged();
+            Task.Run(() => ReconnectLoop(reconnectSource));
         }
 
         private void OnLoggedOn(SteamUser.LoggedOnCallback callback)
         {
+            var logon = logonCompletionSource;
+            if (!awaitingLogon || logon == null)
+            {
+                AppLog.Info("Ignoring a stale logon callback");
+                return;
+            }
+
             lastLogonResult = callback.Result;
             awaitingLogon = false;
 
@@ -362,26 +500,36 @@ namespace ChatLogger
                 }
             }
 
+            logon.TrySetResult(callback.Result == EResult.OK);
+            if (ReferenceEquals(logonCompletionSource, logon))
+            {
+                logonCompletionSource = null;
+            }
+
             RaiseStateChanged();
         }
 
         private void OnLoggedOff(SteamUser.LoggedOffCallback callback)
         {
             AppLog.Info("Logged off from Steam: " + callback.Result);
-            bool busy = awaitingLogon || loginRunning == 1;
             awaitingLogon = false;
+            var logon = logonCompletionSource;
+            if (logon != null)
+            {
+                logon.TrySetResult(false);
+                if (ReferenceEquals(logonCompletionSource, logon))
+                {
+                    logonCompletionSource = null;
+                }
+            }
+
             if (callback.Result == EResult.LoggedInElsewhere || callback.Result == EResult.LogonSessionReplaced)
             {
                 wantOnline = false; // another client took over; don't fight it
+                StopReconnect();
             }
 
-            var source = connectionCompletionSource;
-            if (source != null) source.TrySetResult(false);
-
-            if (!wantOnline && !IsLoggedIn && !busy)
-            {
-                steamClient.Disconnect(); // clean end of a logout
-            }
+            IsLoggedIn = false;
             RaiseStateChanged();
         }
 
@@ -397,6 +545,8 @@ namespace ChatLogger
 
         private void OnAccountInfo(SteamUser.AccountInfoCallback callback)
         {
+            if (!IsLoggedIn) return;
+
             UserPersonaName = callback.PersonaName;
             UserCountry = callback.Country;
             RaiseStateChanged();
@@ -404,10 +554,11 @@ namespace ChatLogger
 
         // ---------------- Reconnecting ----------------
 
-        private async Task ReconnectLoop(CancellationToken token)
+        private async Task ReconnectLoop(CancellationTokenSource reconnectSource)
         {
+            var token = reconnectSource.Token;
             RaiseStateChanged();
-            int delaySeconds = 5;
+            int delaySeconds = 1;
             try
             {
                 while (wantOnline && !token.IsCancellationRequested)
@@ -419,7 +570,6 @@ namespace ChatLogger
 
                     AppLog.Info("Reconnecting in {0}s...", delaySeconds);
                     await Task.Delay(TimeSpan.FromSeconds(delaySeconds), token);
-                    delaySeconds = Math.Min(delaySeconds * 2, 60);
 
                     if (!wantOnline || IsLoggedIn) break;
 
@@ -427,25 +577,59 @@ namespace ChatLogger
                     {
                         if (!steamClient.IsConnected)
                         {
-                            connectionCompletionSource = new TaskCompletionSource<bool>();
+                            var connection = NewCompletionSource();
+                            connectionCompletionSource = connection;
                             steamClient.Connect();
-                            if (!await WaitForSteamConnectionAsync(TimeSpan.FromSeconds(10))) continue;
+                            if (!await WaitForSteamConnectionAsync(connection, TimeSpan.FromSeconds(10), token))
+                            {
+                                if (!connection.Task.IsCompleted && steamClient.IsConnected)
+                                {
+                                    steamClient.Disconnect();
+                                }
+
+                                delaySeconds = lastLogonResult == EResult.RateLimitExceeded
+                                    || lastLogonResult == EResult.AccountLoginDeniedThrottle
+                                    ? 1800
+                                    : Math.Min(delaySeconds * 2, 60);
+                                continue;
+                            }
                         }
 
+                        string username = CurrentUsername;
+                        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(lastAccountName)) break;
+
+                        var logon = NewCompletionSource();
+                        logonCompletionSource = logon;
+                        awaitingLogon = true;
                         steamUser.LogOn(new SteamUser.LogOnDetails
                         {
                             Username = lastAccountName,
-                            AccessToken = TokenStore.Load(CurrentUsername),
+                            AccessToken = TokenStore.Load(username),
                             ShouldRememberPassword = true,
                             LoginID = lastLoginId,
                         });
 
-                        for (int i = 0; i < 40 && wantOnline && !IsLoggedIn && steamClient.IsConnected; i++)
+                        bool loggedOn = await WaitForLogonAsync(logon, TimeSpan.FromSeconds(20), token);
+                        if (loggedOn)
                         {
-                            await Task.Delay(500, token);
+                            break;
                         }
 
-                        if (IsLoggedIn) break;
+                        if (ReferenceEquals(logonCompletionSource, logon))
+                        {
+                            logonCompletionSource = null;
+                            awaitingLogon = false;
+                        }
+
+                        if (wantOnline && steamClient.IsConnected)
+                        {
+                            await DisconnectClient();
+                        }
+
+                        delaySeconds = lastLogonResult == EResult.RateLimitExceeded
+                            || lastLogonResult == EResult.AccountLoginDeniedThrottle
+                            ? 1800
+                            : Math.Min(delaySeconds * 2, 60);
                     }
                     catch (OperationCanceledException)
                     {
@@ -453,7 +637,21 @@ namespace ChatLogger
                     }
                     catch (Exception ex)
                     {
+                        var logon = logonCompletionSource;
+                        if (logon != null)
+                        {
+                            logon.TrySetResult(false);
+                            if (ReferenceEquals(logonCompletionSource, logon))
+                            {
+                                logonCompletionSource = null;
+                            }
+                        }
+                        awaitingLogon = false;
                         AppLog.Error(ex, "Reconnect attempt failed");
+                        delaySeconds = lastLogonResult == EResult.RateLimitExceeded
+                            || lastLogonResult == EResult.AccountLoginDeniedThrottle
+                            ? 1800
+                            : Math.Min(delaySeconds * 2, 60);
                     }
                 }
             }
@@ -463,16 +661,52 @@ namespace ChatLogger
             }
             finally
             {
-                reconnecting = false;
-                RaiseStateChanged();
+                bool stoppedCurrentReconnect;
+                lock (reconnectLock)
+                {
+                    stoppedCurrentReconnect = ReferenceEquals(reconnectCts, reconnectSource);
+                    if (stoppedCurrentReconnect)
+                    {
+                        reconnectCts = null;
+                        reconnecting = false;
+                    }
+                }
+
+                reconnectSource.Dispose();
+                if (stoppedCurrentReconnect) RaiseStateChanged();
             }
         }
 
-        private async Task<bool> WaitForSteamConnectionAsync(TimeSpan timeout)
+        private static async Task<bool> WaitForSteamConnectionAsync(
+            TaskCompletionSource<bool> source,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
         {
-            var source = connectionCompletionSource;
-            var completed = await Task.WhenAny(source.Task, Task.Delay(timeout));
-            return completed == source.Task && source.Task.Result;
+            var delay = Task.Delay(timeout, cancellationToken);
+            var completed = await Task.WhenAny(source.Task, delay);
+            if (completed != source.Task)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return false;
+            }
+
+            return await source.Task;
+        }
+
+        private static async Task<bool> WaitForLogonAsync(
+            TaskCompletionSource<bool> source,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            var delay = Task.Delay(timeout, cancellationToken);
+            var completed = await Task.WhenAny(source.Task, delay);
+            if (completed != source.Task)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return false;
+            }
+
+            return await source.Task;
         }
 
         private void RunCallbackManager()

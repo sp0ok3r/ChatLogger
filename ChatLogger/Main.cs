@@ -112,6 +112,8 @@ namespace ChatLogger
         }
 
         private bool loadingImages;
+        private bool profileImagesReloadRequested;
+        private bool avatarLoadedFromSteam;
         private ulong avatarLoadedFor;
 
         private static readonly HttpClient ImageHttp = new HttpClient();
@@ -121,7 +123,12 @@ namespace ChatLogger
         // so the next refresh tries again.
         private async Task LoadProfileImages()
         {
-            if (loadingImages) return;
+            if (loadingImages)
+            {
+                profileImagesReloadRequested = true;
+                return;
+            }
+
             loadingImages = true;
             try
             {
@@ -165,6 +172,11 @@ namespace ChatLogger
             finally
             {
                 loadingImages = false;
+                if (profileImagesReloadRequested)
+                {
+                    profileImagesReloadRequested = false;
+                    _ = LoadProfileImages();
+                }
             }
         }
 
@@ -555,9 +567,17 @@ namespace ChatLogger
                     if (avatarLoadedFor != HandleLogin.CurrentSteamID)
                     {
                         avatarLoadedFor = HandleLogin.CurrentSteamID;
+                        avatarLoadedFromSteam = false;
                         picBox_SteamAvatar.ImageLocation = null;
                         picBox_SteamAvatar.Image = null;
                         btnLabel_PersonaAndFlag.Image = null;
+                        _ = LoadProfileImages();
+                    }
+                    else if (HandleLogin.HasOwnAvatar && !avatarLoadedFromSteam)
+                    {
+                        avatarLoadedFromSteam = true;
+                        picBox_SteamAvatar.ImageLocation = null;
+                        picBox_SteamAvatar.Image = null;
                         _ = LoadProfileImages();
                     }
 
@@ -585,6 +605,7 @@ namespace ChatLogger
                     historyPrimed = false;
 
                     avatarLoadedFor = 0;
+                    avatarLoadedFromSteam = false;
                     picBox_SteamAvatar.ImageLocation = null;
                     picBox_SteamAvatar.Image = null;
                     btnLabel_PersonaAndFlag.Image = null;
