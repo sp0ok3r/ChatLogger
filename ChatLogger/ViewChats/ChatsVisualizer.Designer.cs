@@ -44,7 +44,7 @@ namespace ChatLogger.ViewChats
             // 
             // 
             this.text_search.CustomButton.Image = null;
-            this.text_search.CustomButton.Location = new System.Drawing.Point(210, 1);
+            this.text_search.CustomButton.Location = new System.Drawing.Point(226, 1);
             this.text_search.CustomButton.Name = "";
             this.text_search.CustomButton.Size = new System.Drawing.Size(21, 21);
             this.text_search.CustomButton.Style = MetroFramework.MetroColorStyle.Blue;
@@ -80,6 +80,7 @@ namespace ChatLogger.ViewChats
             this.ClientSize = new System.Drawing.Size(1081, 560);
             this.Controls.Add(this.text_search);
             this.Name = "ChatsVisualizer";
+            this.ShowIcon = false;
             this.Theme = MetroFramework.MetroThemeStyle.Dark;
             this.ResumeLayout(false);
 
