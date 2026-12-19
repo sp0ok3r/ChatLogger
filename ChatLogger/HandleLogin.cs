@@ -58,6 +58,9 @@ namespace ChatLogger
         private TaskCompletionSource<bool> connectionCompletionSource;
         private TaskCompletionSource<bool> logonCompletionSource;
         private TaskCompletionSource<bool> disconnectCompletionSource;
+        private TaskCompletionSource<bool> logoutCompletionSource;
+        private TaskCompletionSource<bool> loggedOffCompletionSource;
+        private int intentionalDisconnectPending;
         private static volatile bool wantOnline;
         private volatile EResult lastLogonResult;
         private string lastAccountName;
@@ -175,13 +178,13 @@ namespace ChatLogger
 
             try
             {
-                var disconnect = disconnectCompletionSource;
-                if (disconnect != null)
+                var logout = logoutCompletionSource;
+                if (logout != null)
                 {
-                    await disconnect.Task;
-                    if (ReferenceEquals(disconnectCompletionSource, disconnect))
+                    await logout.Task;
+                    if (ReferenceEquals(logoutCompletionSource, logout))
                     {
-                        disconnectCompletionSource = null;
+                        logoutCompletionSource = null;
                     }
                 }
 
@@ -319,6 +322,7 @@ namespace ChatLogger
             {
                 if (steamClient.IsConnected)
                 {
+                    Interlocked.Exchange(ref intentionalDisconnectPending, 1);
                     steamClient.Disconnect();
                 }
                 else
@@ -328,6 +332,7 @@ namespace ChatLogger
             }
             catch (Exception ex)
             {
+                Interlocked.Exchange(ref intentionalDisconnectPending, 0);
                 source.TrySetResult(true);
                 AppLog.Error(ex, "Disconnect failed");
             }
@@ -338,6 +343,7 @@ namespace ChatLogger
         public void Logout()
         {
             AppLog.Info("Logging out");
+            bool wasLoggedIn = IsLoggedIn;
             wantOnline = false; // from now on a disconnect is expected: don't reconnect
 
             StopReconnect();
@@ -371,9 +377,71 @@ namespace ChatLogger
                 }
             }
 
-            _ = DisconnectClient();
+            var logout = NewCompletionSource();
+            logoutCompletionSource = logout;
+            var loggedOff = NewCompletionSource();
+            loggedOffCompletionSource = loggedOff;
+
+            try
+            {
+                if (wasLoggedIn && steamClient.IsConnected)
+                {
+                    steamUser.LogOff();
+                    _ = CompleteLogoutAsync(logout, loggedOff);
+                }
+                else
+                {
+                    _ = DisconnectAndCompleteLogoutAsync(logout);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(ex, "Steam logoff request failed");
+                _ = DisconnectAndCompleteLogoutAsync(logout);
+            }
 
             RaiseStateChanged();
+        }
+
+        private async Task CompleteLogoutAsync(
+            TaskCompletionSource<bool> logout,
+            TaskCompletionSource<bool> loggedOff)
+        {
+            try
+            {
+                var completed = await Task.WhenAny(loggedOff.Task, Task.Delay(TimeSpan.FromSeconds(2)));
+                if (completed != loggedOff.Task)
+                {
+                    AppLog.Warn("Timed out waiting for Steam logoff confirmation; closing the connection");
+                    await DisconnectClient();
+                }
+            }
+            finally
+            {
+                loggedOffCompletionSource = null;
+                logout.TrySetResult(true);
+                if (ReferenceEquals(logoutCompletionSource, logout))
+                {
+                    logoutCompletionSource = null;
+                }
+            }
+        }
+
+        private async Task DisconnectAndCompleteLogoutAsync(TaskCompletionSource<bool> logout)
+        {
+            try
+            {
+                await DisconnectClient();
+            }
+            finally
+            {
+                loggedOffCompletionSource = null;
+                logout.TrySetResult(true);
+                if (ReferenceEquals(logoutCompletionSource, logout))
+                {
+                    logoutCompletionSource = null;
+                }
+            }
         }
 
         // Called when Windows wakes up: the old connection is usually dead.
@@ -393,6 +461,15 @@ namespace ChatLogger
 
         private void OnDisconnected(SteamClient.DisconnectedCallback callback)
         {
+            // A delayed callback from an old socket must not complete the current disconnect
+            // or change the state of a newer session.
+            if (steamClient.IsConnected)
+            {
+                AppLog.Info("Ignoring the disconnect of an old connection");
+                return;
+            }
+
+            bool intentional = Interlocked.Exchange(ref intentionalDisconnectPending, 0) == 1;
             var disconnect = disconnectCompletionSource;
             if (disconnect != null)
             {
@@ -403,10 +480,10 @@ namespace ChatLogger
                 }
             }
 
-            // A delayed callback from an old socket must not tear down the new session.
-            if (steamClient.IsConnected)
+            if (intentional)
             {
-                AppLog.Info("Ignoring the disconnect of an old connection");
+                AppLog.Info("Ignoring reconnect after an intentional disconnect");
+                RaiseStateChanged();
                 return;
             }
 
@@ -512,6 +589,9 @@ namespace ChatLogger
         private void OnLoggedOff(SteamUser.LoggedOffCallback callback)
         {
             AppLog.Info("Logged off from Steam: " + callback.Result);
+            var loggedOff = loggedOffCompletionSource;
+            if (loggedOff != null) loggedOff.TrySetResult(true);
+
             awaitingLogon = false;
             var logon = logonCompletionSource;
             if (logon != null)
@@ -558,7 +638,7 @@ namespace ChatLogger
         {
             var token = reconnectSource.Token;
             RaiseStateChanged();
-            int delaySeconds = 1;
+            int delaySeconds = 5;
             try
             {
                 while (wantOnline && !token.IsCancellationRequested)
