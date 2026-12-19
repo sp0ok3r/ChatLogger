@@ -25,7 +25,7 @@ namespace ChatLogger.Helpers
             {
                 Text = "Password for " + username + " (used once, not saved):",
                 Location = new Point(16, 14),
-                Size = new Size(308, 20),
+                Size = new Size(320, 20),
             };
             var box = new TextBox
             {
@@ -33,8 +33,8 @@ namespace ChatLogger.Helpers
                 Location = new Point(16, 40),
                 Size = new Size(308, 23),
             };
-            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(168, 86), Size = new Size(75, 28), ForeColor = Color.Black };
-            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(249, 86), Size = new Size(75, 28), ForeColor = Color.Black };
+            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(168, 86), Size = new Size(75, 28), ForeColor = Color.White };
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(249, 86), Size = new Size(75, 28), ForeColor = Color.White };
 
             form.Controls.AddRange(new Control[] { label, box, ok, cancel });
             form.AcceptButton = ok;
