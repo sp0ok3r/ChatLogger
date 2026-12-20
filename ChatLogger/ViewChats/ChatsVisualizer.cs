@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using ChatLogger.Helpers;
@@ -97,6 +98,20 @@ namespace ChatLogger.ViewChats
         private DateTimePicker dateJump;
         private Button btnJumpDate;
         private Button linkStats;
+        private Button btnSearchAll;
+        private GlobalSearchForm globalSearch;
+
+        // highlight of the matches of the search box (original colours are restored when the search changes)
+        private static readonly Color MatchBack = Color.FromArgb(110, 92, 0);
+        private readonly List<Color> searchOriginalColors = new List<Color>();
+        private int searchLength;
+
+        // message counts per log file, so the list does not read every chat again each time it refreshes
+        private sealed class CountCacheEntry { public long Length; public DateTime WriteUtc; public int Count; }
+        private readonly Dictionary<string, CountCacheEntry> countCache = new Dictionary<string, CountCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private readonly object countLock = new object();
+        private readonly HashSet<string> filesToCount = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool counting;
 
         private string currentAccountDir;
         private ChatEntry current;
@@ -129,9 +144,17 @@ namespace ChatLogger.ViewChats
             text_search.Text = "";
             text_search.WaterMark = "Search...";
             text_search.Location = new Point(23, 65);
-            text_search.Size = new Size(290, 23);
+            text_search.Size = new Size(226, 23);
             text_search.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             text_search.TextChanged += (s, e) => ReloadList();
+
+            btnSearchAll = CreateHeaderButton("All chats", 62);
+            btnSearchAll.Size = new Size(62, 25);
+            btnSearchAll.Location = new Point(251, 64);
+            btnSearchAll.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            btnSearchAll.Click += (s, e) => OpenGlobalSearch();
+            Controls.Add(btnSearchAll);
+            new ToolTip().SetToolTip(btnSearchAll, "Search the text of every chat (Ctrl+Shift+F)");
 
             cmbAccount = new ComboBox
             {
@@ -594,7 +617,97 @@ namespace ChatLogger.ViewChats
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             refreshTimer.Stop();
+            if (globalSearch != null && !globalSearch.IsDisposed) globalSearch.Close();
             base.OnFormClosed(e);
+        }
+
+        // Number of messages of a log from the cache. A changed file keeps its old number until it is counted again.
+        // -1 = never counted (it is counted in the background, so the window never waits for it).
+        private int GetCachedMessageCount(string file)
+        {
+            try
+            {
+                var fi = new FileInfo(file);
+                lock (countLock)
+                {
+                    CountCacheEntry entry;
+                    if (countCache.TryGetValue(file, out entry))
+                    {
+                        if (entry.Length == fi.Length && entry.WriteUtc == fi.LastWriteTimeUtc) return entry.Count;
+                        filesToCount.Add(file);
+                        return entry.Count;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return -1;
+            }
+
+            filesToCount.Add(file);
+            return -1;
+        }
+
+        private void StoreCount(string file, long length, DateTime writeUtc, int count)
+        {
+            lock (countLock)
+            {
+                countCache[file] = new CountCacheEntry { Length = length, WriteUtc = writeUtc, Count = count };
+            }
+        }
+
+        // Counts the messages without building them (much cheaper than ReadChat)
+        private static int CountMessages(string path)
+        {
+            int count = 0;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8))
+            {
+                string line;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    if (line.Length > 0 && line[0] == '[' && LineRegex.IsMatch(line)) count++;
+                }
+            }
+            return count;
+        }
+
+        private void StartBackgroundCounting()
+        {
+            if (counting || filesToCount.Count == 0) return;
+
+            var files = filesToCount.ToList();
+            filesToCount.Clear();
+            counting = true;
+
+            Task.Run(() =>
+            {
+                foreach (string file in files)
+                {
+                    try
+                    {
+                        var fi = new FileInfo(file);
+                        long length = fi.Length;
+                        DateTime write = fi.LastWriteTimeUtc;
+                        StoreCount(file, length, write, CountMessages(file));
+                    }
+                    catch (Exception)
+                    {
+                        // unreadable right now: it will be tried again at the next refresh
+                    }
+                }
+            }).ContinueWith(task =>
+            {
+                counting = false;
+                try
+                {
+                    if (!IsDisposed) BeginInvoke(new Action(ReloadList)); // now the numbers come from the cache
+                }
+                catch (Exception)
+                {
+                    // the window is closing
+                }
+            });
         }
 
         private string LogsRoot()
@@ -654,6 +767,7 @@ namespace ChatLogger.ViewChats
         private List<ChatEntry> ReadEntries()
         {
             var result = new List<ChatEntry>();
+            filesToCount.Clear();
             if (currentAccountDir == null || !Directory.Exists(currentAccountDir)) return result;
 
             AddEntries(result, currentAccountDir, false);
@@ -674,8 +788,7 @@ namespace ChatLogger.ViewChats
                 if (!m.Success || !ulong.TryParse(m.Groups["id"].Value, out ulong id)) continue;
 
                 string name = m.Groups["name"].Value.Trim();
-                int messageCount = 0;
-                try { messageCount = ReadChat(file).Count; } catch (Exception) { }
+                int messageCount = GetCachedMessageCount(file);
                 chatReadCounts.TryGetValue(GetViewerStateKey(file), out int readCount);
                 list.Add(new ChatEntry
                 {
@@ -685,7 +798,7 @@ namespace ChatLogger.ViewChats
                     IsGroup = isGroup,
                     LastWrite = File.GetLastWriteTime(file),
                     IsPinned = pinnedChats.Contains(file),
-                    Unread = Math.Max(0, messageCount - readCount),
+                    Unread = messageCount < 0 ? 0 : Math.Max(0, messageCount - readCount),
                 });
             }
         }
@@ -712,6 +825,7 @@ namespace ChatLogger.ViewChats
                 chatList.EndUpdate();
 
                 foreach (var e in entries.Where(x => !x.IsGroup).Take(60)) _ = LoadAvatarAsync(e.Id);
+                StartBackgroundCounting();
 
                 if (entries.Count == 0 && current == null)
                 {
@@ -1123,7 +1237,8 @@ namespace ChatLogger.ViewChats
             RenderCurrent();
             try
             {
-                int count = ReadChat(entry.Path).Count;
+                int count = lastMessageCount;
+                if (count < 0) return; // the chat could not be read
                 chatReadCounts[GetViewerStateKey(entry.Path)] = count;
                 entry.Unread = 0;
                 SaveViewerState();
@@ -1150,13 +1265,13 @@ namespace ChatLogger.ViewChats
                     pendingNewCount = 0;
                     linkNewMessages.Visible = false;
                     RenderCurrent();
-                    chatReadCounts[GetViewerStateKey(current.Path)] = ReadChat(current.Path).Count;
+                    if (lastMessageCount >= 0) chatReadCounts[GetViewerStateKey(current.Path)] = lastMessageCount;
                     SaveViewerState();
                     ReloadList();
                 }
                 else
                 {
-                    int newCount = ReadChat(current.Path).Count;
+                    int newCount = CountMessages(current.Path);
                     int added = Math.Max(0, newCount - lastMessageCount);
                     pendingNewCount += added;
                     lastLength = fi.Length;
@@ -1236,7 +1351,30 @@ namespace ChatLogger.ViewChats
             return IsMine(current, author);
         }
 
+        private readonly Dictionary<string, bool> mineCache = new Dictionary<string, bool>(StringComparer.Ordinal);
+        private string mineCacheStamp = "";
+
+        // The answer only changes when the login changes, so it is worked out once per author
         private bool IsMine(ChatEntry conversation, string author)
+        {
+            string stamp = (HandleLogin.IsLoggedIn ? "1|" : "0|") + HandleLogin.steamID + "|" + HandleLogin.UserPersonaName + "|" + currentAccountDir;
+            if (stamp != mineCacheStamp)
+            {
+                mineCache.Clear();
+                mineCacheStamp = stamp;
+            }
+
+            string key = (conversation == null ? "" : conversation.Path) + "|" + author;
+            bool result;
+            if (!mineCache.TryGetValue(key, out result))
+            {
+                result = ComputeIsMine(conversation, author);
+                mineCache[key] = result;
+            }
+            return result;
+        }
+
+        private bool ComputeIsMine(ChatEntry conversation, string author)
         {
             if (conversation == null || conversation.IsGroup)
             {
@@ -1257,9 +1395,11 @@ namespace ChatLogger.ViewChats
 
         private void UpdateMessageSearch()
         {
+            ClearSearchHighlights();
             searchMatches.Clear();
             currentSearchMatch = -1;
             string query = txtMessageSearch.Text ?? "";
+            searchLength = query.Length;
             if (query.Length == 0)
             {
                 lblSearchMatches.Text = "";
@@ -1277,12 +1417,62 @@ namespace ChatLogger.ViewChats
                 start = found + Math.Max(1, query.Length);
             }
 
+            HighlightSearchMatches();
             lblSearchMatches.Text = searchMatches.Count == 0 ? "0 matches" : "1 / " + searchMatches.Count;
             if (searchMatches.Count > 0)
             {
                 currentSearchMatch = 0;
                 SelectMessageMatch(searchMatches[0]);
             }
+        }
+
+        // Every match gets a yellow background (the first 1500 matches, to stay fast)
+        private void HighlightSearchMatches()
+        {
+            searchOriginalColors.Clear();
+            int limit = Math.Min(searchMatches.Count, 1500);
+            if (limit == 0 || searchLength == 0) return;
+
+            SendMessage(chatBox.Handle, WM_SETREDRAW, 0, 0);
+            try
+            {
+                for (int i = 0; i < limit; i++)
+                {
+                    chatBox.Select(searchMatches[i], searchLength);
+                    searchOriginalColors.Add(chatBox.SelectionBackColor); // Color.Empty when mixed: then it is not restored
+                    chatBox.SelectionBackColor = MatchBack;
+                }
+            }
+            finally
+            {
+                SendMessage(chatBox.Handle, WM_SETREDRAW, 1, 0);
+                chatBox.Invalidate();
+            }
+        }
+
+        private void ClearSearchHighlights()
+        {
+            int count = Math.Min(searchMatches.Count, searchOriginalColors.Count);
+            if (count > 0 && searchLength > 0)
+            {
+                SendMessage(chatBox.Handle, WM_SETREDRAW, 0, 0);
+                try
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (searchMatches[i] + searchLength > chatBox.TextLength) continue;
+                        if (searchOriginalColors[i].IsEmpty) continue;
+                        chatBox.Select(searchMatches[i], searchLength);
+                        chatBox.SelectionBackColor = searchOriginalColors[i];
+                    }
+                }
+                finally
+                {
+                    SendMessage(chatBox.Handle, WM_SETREDRAW, 1, 0);
+                    chatBox.Invalidate();
+                }
+            }
+            searchOriginalColors.Clear();
         }
 
         private void JumpToMessageMatch(int direction)
@@ -1300,7 +1490,327 @@ namespace ChatLogger.ViewChats
             chatBox.SelectionStart = index;
             chatBox.SelectionLength = query.Length;
             chatBox.ScrollToCaret();
-            chatBox.Focus();
+            // no chatBox.Focus() here: it took the focus away from the search box after the first typed letter
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.F) && txtMessageSearch != null && txtMessageSearch.Visible)
+            {
+                txtMessageSearch.Focus();
+                txtMessageSearch.SelectAll();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.F))
+            {
+                OpenGlobalSearch();
+                return true;
+            }
+            if (keyData == Keys.F3)
+            {
+                JumpToMessageMatch(1);
+                return true;
+            }
+            if (keyData == (Keys.Shift | Keys.F3))
+            {
+                JumpToMessageMatch(-1);
+                return true;
+            }
+            if (keyData == Keys.Escape && txtMessageSearch != null && txtMessageSearch.Focused && txtMessageSearch.TextLength > 0)
+            {
+                txtMessageSearch.Clear();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // ---- search in all chats ----
+
+        private void OpenGlobalSearch()
+        {
+            if (string.IsNullOrEmpty(currentAccountDir)) return;
+
+            if (globalSearch != null && !globalSearch.IsDisposed)
+            {
+                globalSearch.Activate();
+                return;
+            }
+
+            globalSearch = new GlobalSearchForm(this);
+            globalSearch.Show(this);
+        }
+
+        // Opens a chat at one message (used by the "search in all chats" window)
+        private void OpenChatAt(ChatEntry target, string time, string text, int messageIndex, int total, string query)
+        {
+            if (!string.IsNullOrEmpty(text_search.Text)) text_search.Text = ""; // the chat has to be in the list
+            ReloadList();
+
+            if (current == null || !string.Equals(current.Path, target.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                int index = -1;
+                for (int i = 0; i < chatList.Items.Count; i++)
+                {
+                    var entry = (ChatEntry)chatList.Items[i];
+                    if (string.Equals(entry.Path, target.Path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+                if (index < 0) return;
+                chatList.SelectedIndex = index;
+            }
+
+            if (cmbAuthorFilter.SelectedIndex != 0) cmbAuthorFilter.SelectedIndex = 0; // the message could be hidden by the filter
+
+            // the message may be older than what is shown normally
+            if (messageIndex < total - MaxMessages && !showAllMessages)
+            {
+                showAllMessages = true;
+                linkShowAll.Text = "Show latest";
+                RenderCurrent();
+            }
+
+            txtMessageSearch.Text = query; // marks every match in this chat
+            JumpToMessage(time, text);
+        }
+
+        private void JumpToMessage(string time, string text)
+        {
+            if (chatBox.TextLength == 0) return;
+
+            int from = 0;
+            DateTime when;
+            if (DateTime.TryParse(time, CultureInfo.CurrentCulture, DateTimeStyles.None, out when))
+            {
+                int day = chatBox.Find(when.ToString("D"));
+                if (day >= 0) from = day;
+            }
+
+            string snippet = (text ?? "").Split('\n')[0].Trim();
+            if (snippet.Length > 60) snippet = snippet.Substring(0, 60);
+            if (snippet.Length == 0) return;
+
+            int index = chatBox.Find(snippet, from, RichTextBoxFinds.None);
+            if (index < 0) index = from;
+
+            chatBox.Select(index, Math.Min(snippet.Length, Math.Max(0, chatBox.TextLength - index)));
+            chatBox.ScrollToCaret();
+        }
+
+        // A separate window: type a word, see every message with it in every chat, double-click to open it
+        private sealed class GlobalSearchForm : Form
+        {
+            private sealed class Hit
+            {
+                public ChatEntry Chat;
+                public string Time, Text;
+                public int Index, Total;
+            }
+
+            private const int MaxHits = 1000;
+
+            private readonly ChatsVisualizer owner;
+            private readonly TextBox txtQuery;
+            private readonly Button btnSearch;
+            private readonly ListView list;
+            private readonly System.Windows.Forms.Label lblStatus;
+            private CancellationTokenSource cts;
+            private int searchId;
+            private int hitCount;
+
+            public GlobalSearchForm(ChatsVisualizer owner)
+            {
+                this.owner = owner;
+                Text = "Search in all chats";
+                StartPosition = FormStartPosition.CenterParent;
+                ClientSize = new Size(760, 480);
+                MinimumSize = new Size(520, 300);
+                BackColor = Back;
+                ForeColor = Light;
+                ShowInTaskbar = false;
+
+                txtQuery = new TextBox
+                {
+                    Location = new Point(12, 12),
+                    Size = new Size(560, 24),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    BackColor = PanelBack,
+                    ForeColor = Light
+                };
+                btnSearch = new Button
+                {
+                    Text = "Search",
+                    Location = new Point(582, 10),
+                    Size = new Size(80, 28),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(38, 38, 38),
+                    ForeColor = Light,
+                };
+                lblStatus = new System.Windows.Forms.Label
+                {
+                    Text = "Type at least 2 letters and press Enter. Double-click a result to open it.",
+                    Location = new Point(12, 44),
+                    Size = new Size(736, 18),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    ForeColor = Grey,
+                };
+                list = new ListView
+                {
+                    Location = new Point(12, 68),
+                    Size = new Size(736, 400),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                    View = View.Details,
+                    FullRowSelect = true,
+                    HideSelection = false,
+                    BackColor = Back,
+                    ForeColor = Light
+                };
+                list.Columns.Add("Chat", 150);
+                list.Columns.Add("Date", 130);
+                list.Columns.Add("Message", 430);
+
+                Controls.AddRange(new Control[] { txtQuery, btnSearch, lblStatus, list });
+
+                btnSearch.Click += (s, e) => StartSearch();
+                txtQuery.KeyDown += (s, e) =>
+                {
+                    if (e.KeyCode == Keys.Enter)
+                    {
+                        e.SuppressKeyPress = true;
+                        StartSearch();
+                    }
+                };
+                list.DoubleClick += (s, e) => OpenSelected();
+                list.KeyDown += (s, e) =>
+                {
+                    if (e.KeyCode == Keys.Enter) OpenSelected();
+                };
+                Shown += (s, e) => txtQuery.Focus();
+                FormClosed += (s, e) =>
+                {
+                    if (cts != null) cts.Cancel();
+                };
+            }
+
+            private async void StartSearch()
+            {
+                string query = txtQuery.Text.Trim();
+                if (query.Length < 2)
+                {
+                    lblStatus.Text = "Type at least 2 letters.";
+                    return;
+                }
+
+                if (cts != null) cts.Cancel(); // stops an older search
+                cts = new CancellationTokenSource();
+                var token = cts.Token;
+                int id = ++searchId;
+
+                hitCount = 0;
+                list.Items.Clear();
+                lblStatus.Text = "Searching...";
+
+                var chats = owner.ReadEntries();
+                int totalChats = chats.Count;
+                int found = 0;
+
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        int done = 0;
+                        foreach (var chat in chats)
+                        {
+                            token.ThrowIfCancellationRequested();
+
+                            var batch = new List<Hit>();
+                            try
+                            {
+                                var lines = owner.ReadChat(chat.Path);
+                                for (int i = 0; i < lines.Count; i++)
+                                {
+                                    string messageText = lines[i].Text;
+                                    if (messageText != null && messageText.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                                    {
+                                        batch.Add(new Hit { Chat = chat, Time = lines[i].Time, Text = messageText, Index = i, Total = lines.Count });
+                                        if (found + batch.Count >= MaxHits) break;
+                                    }
+                                }
+                            }
+                            catch (Exception)
+                            {
+                                // a log that can not be read right now: skip it
+                            }
+
+                            found += batch.Count;
+                            done++;
+                            int progress = done;
+                            Post(() =>
+                            {
+                                if (id != searchId) return;
+                                AddHits(batch);
+                                lblStatus.Text = "Searching... " + progress + " / " + totalChats + " chats, " + hitCount + " found";
+                            });
+
+                            if (found >= MaxHits) break;
+                        }
+                    }, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (id == searchId) lblStatus.Text = "Search failed: " + ex.Message;
+                    return;
+                }
+
+                if (id == searchId && !IsDisposed)
+                {
+                    lblStatus.Text = hitCount >= MaxHits
+                        ? "Showing the first " + MaxHits + " results. Use a more specific word to narrow it down."
+                        : hitCount + (hitCount == 1 ? " result" : " results") + " in " + totalChats + " chats.";
+                }
+            }
+
+            private void Post(Action action)
+            {
+                try
+                {
+                    if (IsHandleCreated && !IsDisposed) BeginInvoke(action);
+                }
+                catch (Exception)
+                {
+                    // the window is closing
+                }
+            }
+
+            private void AddHits(List<Hit> batch)
+            {
+                if (batch.Count == 0) return;
+
+                list.BeginUpdate();
+                foreach (var hit in batch)
+                {
+                    string snippet = (hit.Text ?? "").Replace("\r", " ").Replace("\n", " ");
+                    if (snippet.Length > 200) snippet = snippet.Substring(0, 200) + "...";
+                    list.Items.Add(new ListViewItem(new[] { hit.Chat.Name, hit.Time, snippet }) { Tag = hit });
+                    hitCount++;
+                }
+                list.EndUpdate();
+            }
+
+            private void OpenSelected()
+            {
+                if (list.SelectedItems.Count == 0) return;
+                var hit = (Hit)list.SelectedItems[0].Tag;
+                owner.OpenChatAt(hit.Chat, hit.Time, hit.Text, hit.Index, hit.Total, txtQuery.Text.Trim());
+                owner.Activate();
+            }
         }
 
         private void JumpToDate(DateTime date)
@@ -1351,12 +1861,14 @@ namespace ChatLogger.ViewChats
             }
             catch (Exception ex)
             {
+                lastMessageCount = -1;
                 ShowEmpty("Could not read this chat:\n" + ex.Message);
                 return;
             }
 
             int total = messages.Count;
             lastMessageCount = total;
+            StoreCount(current.Path, lastLength, lastWriteUtc, total);
             if (!showAllMessages && total > MaxMessages) messages = messages.GetRange(total - MaxMessages, MaxMessages);
 
             lblInfo.Text = current.Id + "  •  " + total + (total == 1 ? " message" : " messages")
@@ -1367,13 +1879,15 @@ namespace ChatLogger.ViewChats
             try
             {
                 chatBox.Clear();
+                searchMatches.Clear(); // the old positions mean nothing in the new text
+                searchOriginalColors.Clear();
                 DateTime lastDay = DateTime.MinValue;
+                string filter = cmbAuthorFilter != null ? (cmbAuthorFilter.SelectedItem as string) : "All";
 
                 foreach (var msg in messages)
                 {
                     bool hasDate = DateTime.TryParse(msg.Time, CultureInfo.CurrentCulture, DateTimeStyles.None, out DateTime stamp);
                     bool mine = IsMine(msg.Author);
-                    string filter = cmbAuthorFilter != null ? (cmbAuthorFilter.SelectedItem as string) : "All";
                     if (filter == "Incoming" && mine) continue;
                     if (filter == "Outgoing" && !mine) continue;
 
