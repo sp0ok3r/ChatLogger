@@ -154,6 +154,24 @@ namespace ChatLogger
             await first.Task;
         }
 
+        public static bool RequestFriendMessageHistory(ulong steamId)
+        {
+            Session s = current;
+            if (!IsLoggedIn || s == null || s.Ended || s.Friends == null)
+                return false;
+
+            try
+            {
+                s.Friends.RequestMessageHistory(new SteamID(steamId));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(ex, "Could not request friend message history");
+                return false;
+            }
+        }
+
         public void Logout()
         {
             AppLog.Info("Logging out");
@@ -473,6 +491,7 @@ namespace ChatLogger
             s.Manager.Subscribe<SteamFriends.FriendMsgEchoCallback>(s.Recorder.OnFriendEchoMsg);
             s.Manager.Subscribe<SteamFriends.ChatMsgCallback>(s.Recorder.OnChatRoomMsg);
             s.Manager.Subscribe<SteamUnifiedMessages.ServiceMethodNotification>(OnServiceMethod);
+            s.Manager.Subscribe<SteamFriends.FriendMsgHistoryCallback>(s.Recorder.OnFriendMsgHistory);
 
             current = s;
             Task.Factory.StartNew(() => Pump(s), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);

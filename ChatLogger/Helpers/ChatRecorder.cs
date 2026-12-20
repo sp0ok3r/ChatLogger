@@ -39,6 +39,57 @@ namespace ChatLogger.Helpers
             Record(null, callback.Recipient, friendName, friends.GetPersonaName(), callback.Message, true);
         }
 
+        public void OnFriendMsgHistory(SteamFriends.FriendMsgHistoryCallback callback)
+        {
+            if (callback == null || callback.Result != EResult.OK || callback.Messages == null) return;
+
+            ulong accountIdValue = accountId();
+            ulong friendId = callback.SteamID.ConvertToUInt64();
+            string friendName = friends.GetFriendPersonaName(callback.SteamID);
+            if (string.IsNullOrWhiteSpace(friendName)) friendName = friendId.ToString();
+
+            var settings = SettingsStore.Load();
+            string folder = Path.Combine(settings.PathLogs, accountIdValue.ToString());
+            string[] existingFiles = Directory.Exists(folder)
+                ? Directory.GetFiles(folder, "[" + friendId + "]*.txt")
+                : new string[0];
+            string existing = existingFiles.Length > 0
+                ? File.ReadAllText(existingFiles[0])
+                : "";
+
+            foreach (var message in callback.Messages)
+            {
+                if (message == null || string.IsNullOrWhiteSpace(message.Message)) continue;
+
+                ulong senderId = message.SteamID.ConvertToUInt64();
+                bool sent = senderId == accountIdValue;
+                string author = sent ? friends.GetPersonaName() : friendName;
+                string timestamp = message.Timestamp.ToLocalTime().ToString();
+                string line = "[" + timestamp + "] " + author + ": " + message.Message;
+
+                if (existing.IndexOf(line, StringComparison.Ordinal) >= 0) continue;
+
+                ChatLogWriter.Write(folder, friendId, friendName, line, settings.Separator);
+
+                if (existingFiles.Length > 0)
+                {
+                    existing += Environment.NewLine + line;
+                }
+                else
+                {
+                    existingFiles = Directory.GetFiles(folder, "[" + friendId + "]*.txt");
+                    if (existingFiles.Length > 0)
+                    {
+                        existing = File.ReadAllText(existingFiles[0]);
+                    }
+                    else
+                    {
+                        existing = line;
+                    }
+                }
+            }
+        }
+
         public void OnChatRoomMsg(SteamFriends.ChatMsgCallback callback)
         {
             if (callback.ChatMsgType != EChatEntryType.ChatMsg) return;
