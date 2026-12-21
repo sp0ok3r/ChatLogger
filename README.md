@@ -22,6 +22,7 @@
 - **Auto Login**: Enable auto-login for seamless access.
 - **Custom Separators**: Set custom separators for message logs.
 - **Flexible Configuration**: More configuration options for an enhanced user experience.
+- **Chats Visualizer - View yours chats logs in app
 
 ### Upcoming Features
 - **Daily Log Files**: The option to separate log files by day.
