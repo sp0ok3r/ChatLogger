@@ -113,6 +113,9 @@ namespace ChatLogger.ViewChats
         private readonly HashSet<string> filesToCount = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool counting;
 
+        private bool onlyUnread;
+        private ToolStripMenuItem menuProfile, menuShowInFolder, menuMarkRead, menuMarkUnread, menuMarkAllRead, menuOnlyUnread, menuBackup;
+
         private string currentAccountDir;
         private ChatEntry current;
         private long lastLength;
@@ -148,8 +151,8 @@ namespace ChatLogger.ViewChats
             text_search.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             text_search.TextChanged += (s, e) => ReloadList();
 
-            btnSearchAll = CreateHeaderButton("All chats", 62);
-            btnSearchAll.Size = new Size(62, 25);
+            btnSearchAll = CreateHeaderButton("Find", 62);
+            btnSearchAll.Size = new Size(60, 30);
             btnSearchAll.Location = new Point(251, 64);
             btnSearchAll.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             btnSearchAll.Click += (s, e) => OpenGlobalSearch();
@@ -206,7 +209,41 @@ namespace ChatLogger.ViewChats
             menuExport.Click += (s, e) => ExportCurrent();
             menuPin = new ToolStripMenuItem("Pin conversation");
             menuPin.Click += (s, e) => ToggleSelectedPin();
-            chatListMenu.Items.AddRange(new ToolStripItem[] { menuOpenLog, menuViewHtml, menuCopyName, menuCopyId, new ToolStripSeparator(), menuPin, menuExport });
+            menuProfile = new ToolStripMenuItem("Open Steam profile");
+            menuProfile.Click += (s, e) => OpenSelectedProfile();
+            menuShowInFolder = new ToolStripMenuItem("Show in folder");
+            menuShowInFolder.Click += (s, e) => ShowSelectedInFolder();
+            menuMarkRead = new ToolStripMenuItem("Mark as read");
+            menuMarkRead.Click += (s, e) => MarkSelectedRead(true);
+            menuMarkUnread = new ToolStripMenuItem("Mark as unread");
+            menuMarkUnread.Click += (s, e) => MarkSelectedRead(false);
+            menuMarkAllRead = new ToolStripMenuItem("Mark all chats as read");
+            menuMarkAllRead.Click += (s, e) => MarkAllRead();
+            menuOnlyUnread = new ToolStripMenuItem("Show only unread chats") { CheckOnClick = true };
+            menuOnlyUnread.CheckedChanged += (s, e) =>
+            {
+                onlyUnread = menuOnlyUnread.Checked;
+                ReloadList();
+            };
+            menuBackup = new ToolStripMenuItem("Back up all chats...");
+            menuBackup.Click += (s, e) => BackUpAllChats();
+
+            chatListMenu.Items.AddRange(new ToolStripItem[]
+            {
+                menuOpenLog, menuViewHtml, menuShowInFolder, menuProfile, menuCopyName, menuCopyId,
+                new ToolStripSeparator(),
+                menuPin, menuMarkRead, menuMarkUnread, menuExport,
+                new ToolStripSeparator(),
+                menuOnlyUnread, menuMarkAllRead, menuBackup,
+            });
+
+            // the items about one chat only work when a chat is selected
+            var perChatItems = new ToolStripItem[] { menuOpenLog, menuViewHtml, menuShowInFolder, menuProfile, menuCopyName, menuCopyId, menuPin, menuMarkRead, menuMarkUnread, menuExport };
+            chatListMenu.Opening += (s, e) =>
+            {
+                bool hasChat = chatList.SelectedItem is ChatEntry;
+                foreach (var item in perChatItems) item.Enabled = hasChat;
+            };
             chatList.ContextMenuStrip = chatListMenu;
             chatList.MouseDown += ChatList_MouseDown;
 
@@ -815,6 +852,7 @@ namespace ChatLogger.ViewChats
                 var entries = ReadEntries()
                     .Where(x => filter.Length == 0 || x.Name.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) >= 0
                                 || x.Id.ToString().Contains(filter))
+                    .Where(x => !onlyUnread || x.Unread > 0 || x.Path == selectedPath)
                     .ToList();
 
                 chatList.BeginUpdate();
@@ -1069,6 +1107,113 @@ namespace ChatLogger.ViewChats
             }
         }
 
+        private void OpenSelectedProfile()
+        {
+            var entry = chatList.SelectedItem as ChatEntry;
+            if (entry == null) return;
+            Process.Start((entry.IsGroup ? "https://steamcommunity.com/gid/" : "https://steamcommunity.com/profiles/") + entry.Id);
+        }
+
+        private void ShowSelectedInFolder()
+        {
+            var entry = chatList.SelectedItem as ChatEntry;
+            if (entry != null && File.Exists(entry.Path)) Process.Start("explorer.exe", "/select,\"" + entry.Path + "\"");
+        }
+
+        // "Read" is the number of messages already seen: unread = messages - read
+        private void MarkSelectedRead(bool read)
+        {
+            var entry = chatList.SelectedItem as ChatEntry;
+            if (entry == null) return;
+
+            int count = GetCachedMessageCount(entry.Path);
+            if (count < 0)
+            {
+                try { count = CountMessages(entry.Path); }
+                catch (Exception) { return; }
+            }
+
+            chatReadCounts[GetViewerStateKey(entry.Path)] = read ? count : Math.Max(0, count - 1);
+            SaveViewerState();
+            ReloadList();
+        }
+
+        private void MarkAllRead()
+        {
+            if (MessageBox.Show(this, "Mark every chat of this account as read?", "Mark all as read",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            foreach (var entry in ReadEntries())
+            {
+                int count = GetCachedMessageCount(entry.Path);
+                if (count >= 0) chatReadCounts[GetViewerStateKey(entry.Path)] = count;
+            }
+            SaveViewerState();
+            ReloadList();
+        }
+
+        private static void CopyShared(string from, string to)
+        {
+            // the logger may be writing to the file right now
+            using (var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var output = new FileStream(to, FileMode.Create, FileAccess.Write))
+            {
+                input.CopyTo(output);
+            }
+        }
+
+        // Copies every chat log of this account into a new folder
+        private async void BackUpAllChats()
+        {
+            if (string.IsNullOrEmpty(currentAccountDir) || !Directory.Exists(currentAccountDir)) return;
+
+            using (var dialog = new FolderBrowserDialog { Description = "Choose where to save a copy of all chats of this account" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                string source = currentAccountDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string target = Path.Combine(dialog.SelectedPath,
+                    "ChatLogger-backup-" + Path.GetFileName(source) + "-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm"));
+
+                Cursor = Cursors.WaitCursor;
+                try
+                {
+                    int copied = await Task.Run(() =>
+                    {
+                        int count = 0;
+                        foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+                        {
+                            string destination = Path.Combine(target, file.Substring(source.Length + 1));
+                            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                            CopyShared(file, destination);
+                            count++;
+                        }
+                        return count;
+                    });
+
+                    MessageBox.Show(this, copied + " files copied to:\n" + target, "Back up", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "The back up failed:\n" + ex.Message, "Back up", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    Cursor = Cursors.Default;
+                }
+            }
+        }
+
+        private void MoveChatSelection(int delta)
+        {
+            if (chatList.Items.Count == 0) return;
+            int index = Math.Max(0, Math.Min(chatList.Items.Count - 1, chatList.SelectedIndex + delta));
+            if (index != chatList.SelectedIndex) chatList.SelectedIndex = index;
+        }
+
         private void CopyMessageAtCursor()
         {
             if (chatBox.TextLength == 0) return;
@@ -1127,7 +1272,10 @@ namespace ChatLogger.ViewChats
                     + "\nUnique authors: " + authors.Count
                     + "\nDate range: " + dateRange
                     + "\n\nTop authors:\n" + (topAuthors.Length == 0 ? "None" : string.Join("\n", topAuthors));
-                MessageBox.Show(this, text, "Chat statistics", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                using (var window = new StatsForm(this, current, text, messages))
+                {
+                    window.ShowDialog(this);
+                }
             }
             catch (Exception ex)
             {
@@ -1521,6 +1669,32 @@ namespace ChatLogger.ViewChats
                 txtMessageSearch.Clear();
                 return true;
             }
+
+            bool typing = (txtMessageSearch != null && txtMessageSearch.Focused) || text_search.Focused;
+            if (!typing && chatBox.Visible && keyData == (Keys.Control | Keys.End))
+            {
+                chatBox.SelectionStart = chatBox.TextLength;
+                chatBox.SelectionLength = 0;
+                chatBox.ScrollToCaret();
+                return true;
+            }
+            if (!typing && chatBox.Visible && keyData == (Keys.Control | Keys.Home))
+            {
+                chatBox.SelectionStart = 0;
+                chatBox.SelectionLength = 0;
+                chatBox.ScrollToCaret();
+                return true;
+            }
+            if (!(ActiveControl is ComboBox) && keyData == (Keys.Alt | Keys.Down))
+            {
+                MoveChatSelection(1);
+                return true;
+            }
+            if (!(ActiveControl is ComboBox) && keyData == (Keys.Alt | Keys.Up))
+            {
+                MoveChatSelection(-1);
+                return true;
+            }
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
@@ -1597,6 +1771,194 @@ namespace ChatLogger.ViewChats
 
             chatBox.Select(index, Math.Min(snippet.Length, Math.Max(0, chatBox.TextLength - index)));
             chatBox.ScrollToCaret();
+        }
+
+        // Simple stacked bar chart (green = you, blue = them)
+        private sealed class BarChart : Control
+        {
+            public string Title = "";
+            public string[] Labels = new string[0];
+            public int[] Mine = new int[0];
+            public int[] Theirs = new int[0];
+
+            public BarChart()
+            {
+                DoubleBuffered = true;
+                SetStyle(ControlStyles.ResizeRedraw, true);
+                BackColor = PanelBack;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                var g = e.Graphics;
+                g.Clear(PanelBack);
+
+                using (var titleFont = new Font("Segoe UI", 9f, FontStyle.Bold))
+                using (var small = new Font("Segoe UI", 7.5f))
+                {
+                    TextRenderer.DrawText(g, Title, titleFont, new Point(8, 4), Light);
+                    TextRenderer.DrawText(g, "green = you, blue = them", small, new Point(Math.Max(8, Width - 130), 6), Grey);
+
+                    int n = Labels.Length;
+                    if (n == 0)
+                    {
+                        TextRenderer.DrawText(g, "No data", small, new Point(8, 30), Grey);
+                        return;
+                    }
+
+                    int max = 1;
+                    for (int i = 0; i < n; i++) max = Math.Max(max, Mine[i] + Theirs[i]);
+
+                    var area = new Rectangle(8, 28, Math.Max(10, Width - 16), Math.Max(10, Height - 28 - 22));
+                    float slot = (float)area.Width / n;
+                    float barWidth = Math.Max(2f, slot * 0.7f);
+                    int step = slot < 14 ? 3 : (slot < 26 ? 2 : 1); // labels that fit
+
+                    using (var mineBrush = new SolidBrush(Green))
+                    using (var theirsBrush = new SolidBrush(Blue))
+                    {
+                        for (int i = 0; i < n; i++)
+                        {
+                            float x = area.Left + i * slot + (slot - barWidth) / 2f;
+                            float heightTotal = area.Height * (float)(Mine[i] + Theirs[i]) / max;
+                            float heightTheirs = area.Height * (float)Theirs[i] / max;
+
+                            g.FillRectangle(theirsBrush, x, area.Bottom - heightTheirs, barWidth, heightTheirs);
+                            g.FillRectangle(mineBrush, x, area.Bottom - heightTotal, barWidth, heightTotal - heightTheirs);
+
+                            if (i % step == 0)
+                            {
+                                var labelBox = new Rectangle((int)(area.Left + i * slot), area.Bottom + 3, (int)(slot * step), 16);
+                                TextRenderer.DrawText(g, Labels[i], small, labelBox, Grey, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+                            }
+                        }
+                    }
+
+                    TextRenderer.DrawText(g, "max " + max, small, new Point(8, 18), Grey);
+                }
+            }
+        }
+
+        // Your numbers, plus charts: messages per month, per hour and per weekday, and the most used words
+        private sealed class StatsForm : Form
+        {
+            public StatsForm(ChatsVisualizer owner, ChatEntry chat, string summary, List<ChatLine> messages)
+            {
+                Text = "Statistics - " + chat.Name;
+                StartPosition = FormStartPosition.CenterParent;
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                ShowInTaskbar = false;
+                ClientSize = new Size(920, 560);
+                BackColor = Back;
+                ForeColor = Light;
+
+                var months = new SortedDictionary<int, int[]>();
+                int[] hoursMine = new int[24], hoursTheirs = new int[24];
+                int[] daysMine = new int[7], daysTheirs = new int[7];
+                var words = new Dictionary<string, int>();
+                var wordPattern = new Regex(@"[\p{L}\p{N}']{4,}");
+
+                foreach (var msg in messages)
+                {
+                    bool mine = owner.IsMine(chat, msg.Author);
+
+                    DateTime stamp;
+                    if (DateTime.TryParse(msg.Time, CultureInfo.CurrentCulture, DateTimeStyles.None, out stamp))
+                    {
+                        int key = stamp.Year * 100 + stamp.Month;
+                        int[] bucket;
+                        if (!months.TryGetValue(key, out bucket))
+                        {
+                            bucket = new int[2];
+                            months[key] = bucket;
+                        }
+                        bucket[mine ? 0 : 1]++;
+                        (mine ? hoursMine : hoursTheirs)[stamp.Hour]++;
+                        (mine ? daysMine : daysTheirs)[((int)stamp.DayOfWeek + 6) % 7]++; // Monday = 0
+                    }
+
+                    if (msg.Text == null) continue;
+                    foreach (Match match in wordPattern.Matches(msg.Text.ToLowerInvariant()))
+                    {
+                        string word = match.Value;
+                        if (word.StartsWith("http")) continue;
+                        int seen;
+                        words.TryGetValue(word, out seen);
+                        words[word] = seen + 1;
+                    }
+                }
+
+                // last 12 months that have messages
+                var monthKeys = months.Keys.Skip(Math.Max(0, months.Count - 12)).ToList();
+                var monthChart = new BarChart
+                {
+                    Title = "Messages per month",
+                    Labels = monthKeys.Select(k => new DateTime(k / 100, k % 100, 1).ToString("MMM yy")).ToArray(),
+                    Mine = monthKeys.Select(k => months[k][0]).ToArray(),
+                    Theirs = monthKeys.Select(k => months[k][1]).ToArray(),
+                    Location = new Point(300, 12),
+                    Size = new Size(608, 190),
+                };
+
+                var hourChart = new BarChart
+                {
+                    Title = "Busiest hours",
+                    Labels = Enumerable.Range(0, 24).Select(h => h.ToString()).ToArray(),
+                    Mine = hoursMine,
+                    Theirs = hoursTheirs,
+                    Location = new Point(300, 210),
+                    Size = new Size(608, 170),
+                };
+
+                var dayNames = CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedDayNames;
+                var dayChart = new BarChart
+                {
+                    Title = "Messages per weekday",
+                    Labels = new[] { dayNames[1], dayNames[2], dayNames[3], dayNames[4], dayNames[5], dayNames[6], dayNames[0] },
+                    Mine = daysMine,
+                    Theirs = daysTheirs,
+                    Location = new Point(300, 388),
+                    Size = new Size(608, 160),
+                };
+
+                var lblSummary = new System.Windows.Forms.Label
+                {
+                    Text = summary,
+                    Location = new Point(12, 12),
+                    Size = new Size(274, 300),
+                    ForeColor = Light,
+                    Font = new Font("Segoe UI Emoji", 9.5f),
+                };
+
+                string topWords = words.Count == 0
+                    ? "None"
+                    : string.Join("\n", words.OrderByDescending(p => p.Value).Take(10).Select(p => p.Key + "  \u00D7" + p.Value));
+                var lblWords = new System.Windows.Forms.Label
+                {
+                    Text = "Most used words:\n" + topWords,
+                    Location = new Point(12, 318),
+                    Size = new Size(274, 190),
+                    ForeColor = Light,
+                    Font = new Font("Segoe UI Emoji", 9.5f),
+                };
+
+                var btnClose = new Button
+                {
+                    Text = "Close",
+                    DialogResult = DialogResult.Cancel,
+                    Location = new Point(12, 520),
+                    Size = new Size(90, 28),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(38, 38, 38),
+                    ForeColor = Light,
+                };
+
+                Controls.AddRange(new Control[] { lblSummary, lblWords, btnClose, monthChart, hourChart, dayChart });
+                CancelButton = btnClose;
+            }
         }
 
         // A separate window: type a word, see every message with it in every chat, double-click to open it
